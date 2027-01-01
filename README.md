@@ -4,6 +4,8 @@ Una web application di montaggio **video, foto, audio e titoli collaborativo in 
 
 Funziona su qualsiasi **hosting condiviso PHP** (senza Node.js e senza MySQL) e si collega a **Firebase Realtime Database** (piano gratuito Spark) + **Firebase Storage** (o, a scelta, archivio locale PHP `uploads/` a costo zero).
 
+> 📖 **Cerchi la guida completa all'uso di tutte le funzioni (Admin, Upload da Cellulare, Editor, Titoli, Timeline e Collaborazione)?** Leggi **[TUTORIAL.md](TUTORIAL.md)**!
+
 ---
 
 ## Fase 1: Guida alla Configurazione di Firebase (e Archiviazione Media)
