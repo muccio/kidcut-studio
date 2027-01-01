@@ -1,0 +1,11 @@
+# Configurazione sensibile e stato locale (generati automaticamente sul server)
+config/settings.json
+data/project_state.json
+
+# File caricati dagli utenti in modalità locale
+uploads/*
+!uploads/.htaccess
+
+# File di sistema
+.DS_Store
+Thumbs.db

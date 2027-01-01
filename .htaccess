@@ -1,0 +1,27 @@
+# KidCut Studio - Protezione Apache (.htaccess)
+Options -Indexes
+
+# Blocca l'accesso diretto a file di configurazione, dati e file sensibili
+<FilesMatch "\.(json|log|ini|bak|env|md)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Header di sicurezza base
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+# Limiti upload (funziona se l'hosting consente override PHP via .htaccess)
+<IfModule mod_php.c>
+    php_value upload_max_filesize 100M
+    php_value post_max_size 110M
+    php_value max_execution_time 120
+</IfModule>
