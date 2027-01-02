@@ -48,6 +48,10 @@ $config = load_config();
                 <button type="submit" class="btn btn-primary btn-xl">🚀 Apri l'Editor!</button>
             </form>
 
+            <div class="login-guide-cta">
+                <a href="guida.php" class="btn btn-guide-pill btn-block">📖 Come si usa? Leggi la Guida!</a>
+            </div>
+
             <footer class="login-footer">
                 <a href="upload.php" class="text-link">📱 Carica da Cellulare</a>
                 <span aria-hidden="true">•</span>
@@ -72,6 +76,7 @@ $config = load_config();
             <div id="presence-bar" class="presence-bar" aria-live="polite" aria-label="Utenti online"></div>
 
             <div class="topbar-actions">
+                <a href="guida.php" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">📖 Guida</a>
                 <button type="button" id="btn-open-export" class="btn btn-primary btn-sm">🎬 Esporta Video</button>
                 <button type="button" id="btn-open-qr" class="btn btn-secondary btn-sm">📱 Carica da Cellulare</button>
                 <button type="button" id="btn-editor-logout" class="btn btn-danger-outline btn-sm">Esci</button>

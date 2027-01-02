@@ -1952,3 +1952,244 @@ dialog.export-dialog[open] {
         height: 290px;
     }
 }
+
+
+/* ==========================================================================
+   5. GUIDA ILLUSTRATA PER BAMBINE (guida.php)
+   ========================================================================== */
+
+.login-guide-cta {
+    margin-top: 1.1rem;
+}
+.btn-guide-pill {
+    background: linear-gradient(135deg, #fef08a, #fbcfe8);
+    color: #4c1d95;
+    border: 2px solid #e9d5ff;
+    font-family: var(--font-display);
+    font-size: 1.02rem;
+}
+.btn-guide-pill:hover {
+    filter: brightness(0.97);
+    transform: translateY(-1px);
+}
+
+.page-guide {
+    background: linear-gradient(160deg, #fdf4ff 0%, #eff6ff 50%, #fefce8 100%);
+    color: var(--text-dark);
+    min-height: 100vh;
+}
+
+.guide-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.9rem 1.5rem;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(8px);
+    border-bottom: 2px solid var(--border-light);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+}
+
+.guide-container {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 1.5rem 1.1rem 3.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.guide-hero {
+    background: linear-gradient(135deg, #7c3aed, #ec4899 65%, #f59e0b);
+    color: #fff;
+    border-radius: 24px;
+    padding: 2rem 1.5rem;
+    text-align: center;
+    box-shadow: 0 14px 36px rgba(124, 58, 237, 0.28);
+}
+.guide-hero-emoji {
+    font-size: 2.6rem;
+    margin-bottom: 0.4rem;
+}
+.guide-hero h2 {
+    font-size: clamp(1.5rem, 3.5vw, 2.1rem);
+    margin-bottom: 0.5rem;
+}
+.guide-hero p {
+    max-width: 620px;
+    margin: 0 auto 1.2rem;
+    font-size: 1.05rem;
+}
+
+.guide-toc {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.45rem;
+}
+.guide-toc a {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+    text-decoration: none;
+    padding: 0.4rem 0.85rem;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 0.88rem;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    transition: background-color 0.15s ease;
+}
+.guide-toc a:hover {
+    background: rgba(255, 255, 255, 0.36);
+}
+
+.guide-card {
+    display: grid;
+    grid-template-columns: 54px 1fr;
+    gap: 1rem;
+    align-items: start;
+    background: #fff;
+    border-radius: 20px;
+    padding: 1.35rem 1.4rem;
+    border: 2px solid var(--border-light);
+    box-shadow: 0 8px 24px rgba(30, 27, 75, 0.07);
+    scroll-margin-top: 86px;
+}
+.step-badge {
+    width: 50px;
+    height: 50px;
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-display);
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: #fff;
+    flex-shrink: 0;
+}
+.accent-blue   { border-color: #bae6fd; }
+.accent-blue .step-badge   { background: linear-gradient(135deg, #0ea5e9, #2563eb); }
+.accent-purple { border-color: #ddd6fe; }
+.accent-purple .step-badge { background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+.accent-amber  { border-color: #fde68a; }
+.accent-amber .step-badge  { background: linear-gradient(135deg, #f59e0b, #ea580c); }
+.accent-pink   { border-color: #fbcfe8; }
+.accent-pink .step-badge   { background: linear-gradient(135deg, #ec4899, #db2777); }
+.accent-red    { border-color: #fecaca; }
+.accent-red .step-badge    { background: linear-gradient(135deg, #ef4444, #e11d48); }
+.accent-teal   { border-color: #99f6e4; }
+.accent-teal .step-badge   { background: linear-gradient(135deg, #14b8a6, #0284c7); }
+.accent-green  { border-color: #bbf7d0; }
+.accent-green .step-badge  { background: linear-gradient(135deg, #10b981, #059669); }
+
+.guide-card-content h3 {
+    font-size: 1.28rem;
+    margin-bottom: 0.5rem;
+    color: var(--text-dark);
+}
+.guide-card-content p {
+    margin: 0 0 0.75rem;
+}
+
+.guide-mini-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 0.75rem;
+    margin-block: 0.6rem 0.75rem;
+}
+.mini-box {
+    background: #faf5ff;
+    border: 1px solid #e9d5ff;
+    border-radius: 14px;
+    padding: 0.85rem 1rem;
+}
+.mini-box strong {
+    display: block;
+    margin-bottom: 0.3rem;
+}
+.mini-box p {
+    margin: 0;
+    font-size: 0.93rem;
+}
+
+.track-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-block: 0.6rem 0.85rem;
+}
+.legend-item {
+    padding: 0.6rem 0.85rem;
+    border-radius: 12px;
+    font-size: 0.94rem;
+    border-left: 6px solid;
+}
+.leg-title  { background: #faf5ff; border-left-color: #a855f7; }
+.leg-video  { background: #f0f9ff; border-left-color: #0ea5e9; }
+.leg-audio1 { background: #ecfdf5; border-left-color: #10b981; }
+.leg-audio2 { background: #fff1f2; border-left-color: #f43f5e; }
+
+.guide-list,
+.guide-steps {
+    margin: 0.4rem 0 0.6rem;
+    padding-left: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+.guide-list-compact {
+    margin: 0.35rem 0 0;
+    padding-left: 1.15rem;
+    font-size: 0.9rem;
+}
+.guide-tip {
+    background: #fefce8;
+    border: 1px solid #fde047;
+    border-radius: 12px;
+    padding: 0.65rem 0.9rem;
+    font-size: 0.93rem;
+    margin: 0.5rem 0 0 !important;
+}
+
+.page-guide kbd {
+    display: inline-block;
+    padding: 0.12rem 0.5rem;
+    border-radius: 7px;
+    background: #1e1b4b;
+    color: #fff;
+    font-family: 'Courier Prime', monospace;
+    font-size: 0.88rem;
+    font-weight: 700;
+    box-shadow: 0 2px 0 #000;
+}
+
+.kbd-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.65rem;
+}
+.kbd-item {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    padding: 0.65rem 0.85rem;
+    border-radius: 12px;
+    font-size: 0.92rem;
+}
+
+.guide-bottom-cta {
+    text-align: center;
+    margin-top: 0.5rem;
+}
+
+@media (max-width: 600px) {
+    .guide-card {
+        grid-template-columns: 1fr;
+    }
+}
