@@ -132,18 +132,20 @@ La timeline ha **4 tracce sovrapposte**:
 
 #### Tutte le operazioni sulle clip:
 1. **Spostare la Testina Rossa (Playhead):** clicca o trascina in qualsiasi punto del **righello dei secondi** (`0s, 2s, 4s...`) oppure trascina la punta rossa della testina.
-2. **Spostare una clip (Drag & Drop):** afferra il centro di una clip e trascinala a destra o a sinistra. La clip si aggancia magneticamente (**snap**) all'inizio, alla testina rossa e ai bordi delle altre clip per evitare buchi indesiderati!
-3. **Accorciare o Allungare (Trim):** trascina le **maniglie sui bordi sinistro o destro** di qualsiasi clip:
+2. **Spostare una clip (anche tra una traccia e l'altra!):** afferra il centro di una clip e trascinala a destra/sinistra oppure **su/giù** su un'altra traccia dello stesso tipo (es. da `V1` a `V2`, oppure da `A1` ad `A2`/`A3`). Le tracce video più alte (`V2`, `V3`) compaiono sopra quelle più basse (`V1`), mentre tutte le tracce audio suonano insieme!
+3. **Aggiungere tracce vuote (`➕ Video` / `➕ Audio`):** usa i pulsanti nella barra della timeline per creare nuove tracce video/foto (fino a `V5`) o nuove tracce audio (fino a `A6`).
+4. **Bordi Magnetici (`🧲 Magnete: ON / OFF` o tasto `M`):** quando è **ON**, le clip si agganciano magneticamente (con una linea guida gialla) alla testina rossa e ai bordi di inizio/fine di tutte le altre clip; quando è **OFF**, puoi spostare e tagliare liberamente al millisecondo.
+5. **Accorciare o Allungare (Trim):** trascina le **maniglie sui bordi sinistro o destro** di qualsiasi clip:
    - Sui **Video e Audio:** accorcia l'inizio o la fine (taglio non distruttivo, puoi sempre riallungarlo fino alla durata originale del video!).
    - Sulle **Foto e Titoli:** puoi accorciarli (fino a 0.4s) o allungarli liberamente quanto vuoi (fino a 2 minuti)!
-4. **Tagliare in due una clip (✂️ Taglia / Split):**
+6. **Tagliare in due una clip (✂️ Taglia / Split):**
    - Sposta la **testina rossa** nel punto esatto in cui vuoi tagliare.
    - Seleziona la clip (oppure lascia la testina sopra la clip) e clicca **✂️ Taglia** (o premi il tasto **`S`**).
    - La clip (video, foto, titolo o audio) viene divisa in due pezzi indipendenti!
-5. **Eliminare una clip (🗑️ Elimina):**
+7. **Eliminare una clip (🗑️ Elimina):**
    - Clicca sulla clip per selezionarla (bordo giallo) e premi **🗑️ Elimina** (oppure il tasto **`Canc`** o **`Backspace`**).
    - *Nota:* eliminare una clip dalla timeline **non** cancella il file originale dalla Libreria Media, quindi puoi sempre riaggiungerlo!
-6. **Zoom Timeline (`🔍 -` / `🔍 +`):** ingrandisce la timeline per tagli precisi o la rimpicciolisce per vedere tutto il film.
+8. **Zoom Timeline (`🔍 -` / `🔍 +`):** ingrandisce la timeline per tagli precisi o la rimpicciolisce per vedere tutto il film.
 
 ---
 
@@ -161,10 +163,11 @@ Quando entrambe le bambine sono collegate:
 ### ⌨️ Scorciatoie da Tastiera (nell'Editor)
 | Tasto | Azione |
 | :--- | :--- |
-| `Barra Spaziatrice` | Riproduci / Pausa |
+| `Barra Spaziatrice` | Riproduci / Pausa (oppure Ferma & Salva durante il doppiaggio) |
 | `S` | **✂️ Taglia** la clip alla posizione della testina |
+| `M` | **🧲 Attiva / Disattiva** i bordi magnetici |
 | `Canc` / `Backspace` | **🗑️ Elimina** la clip selezionata |
-| `Esc` | Chiude la finestra del QR Code |
+| `Esc` | Chiude la finestra attiva |
 
 ### ❓ Domande Frequenti (FAQ)
 - **Perché in alto vedo "🟡 Modalità Locale PHP"?**  

@@ -266,6 +266,9 @@ $config = load_config();
                 </div>
 
                 <div class="toolbar-group">
+                    <button type="button" id="btn-add-video-track" class="btn btn-secondary btn-sm" title="Aggiungi una nuova traccia video/foto vuota">➕ Video</button>
+                    <button type="button" id="btn-add-audio-track" class="btn btn-secondary btn-sm" title="Aggiungi una nuova traccia audio vuota">➕ Audio</button>
+                    <button type="button" id="btn-tool-snap" class="btn btn-snap is-on btn-sm" aria-pressed="true" title="Attiva o disattiva i bordi magnetici (M)">🧲 Magnete: ON</button>
                     <button type="button" id="btn-zoom-out" class="btn btn-secondary btn-sm" aria-label="Riduci zoom timeline">🔍 -</button>
                     <span id="zoom-label" class="zoom-label">40 px/s</span>
                     <button type="button" id="btn-zoom-in" class="btn btn-secondary btn-sm" aria-label="Aumenta zoom timeline">🔍 +</button>
@@ -291,26 +294,8 @@ $config = load_config();
             </div>
 
             <div class="timeline-body">
-                <!-- Intestazioni tracce fisse a sinistra -->
-                <div class="track-headers" aria-hidden="true">
-                    <div class="ruler-corner">Tempo</div>
-                    <div class="track-header th-titles">
-                        <span>✨ Titoli</span>
-                        <small>Overlay</small>
-                    </div>
-                    <div class="track-header th-visual">
-                        <span>🎬 Video &amp; Foto</span>
-                        <small>Immagini</small>
-                    </div>
-                    <div class="track-header th-audio">
-                        <span>🔊 Audio Video</span>
-                        <small>Traccia A1</small>
-                    </div>
-                    <div class="track-header th-audio-2">
-                        <span>🎙️ Voce / Musica</span>
-                        <small>Traccia A2</small>
-                    </div>
-                </div>
+                <!-- Intestazioni tracce fisse a sinistra (generate dinamicamente per supportare tracce extra) -->
+                <div id="track-headers" class="track-headers" aria-hidden="true"></div>
 
                 <!-- Area scrollabile delle tracce -->
                 <div id="timeline-scroll" class="timeline-scroll">
@@ -318,11 +303,11 @@ $config = load_config();
                         <!-- Righello temporale -->
                         <div id="timeline-ruler" class="timeline-ruler" role="slider" aria-label="Posizione testina sulla timeline" aria-valuemin="0" aria-valuenow="0" tabindex="0"></div>
 
-                        <!-- Tracce -->
-                        <div id="track-titles" class="track-lane lane-titles" data-track="titles" aria-label="Traccia Titoli"></div>
-                        <div id="track-visual" class="track-lane lane-visual" data-track="visual" aria-label="Traccia Video e Foto"></div>
-                        <div id="track-audio" class="track-lane lane-audio" data-track="audio" data-lane="0" aria-label="Traccia Audio Video A1"></div>
-                        <div id="track-audio-2" class="track-lane lane-audio-2" data-track="audio" data-lane="1" aria-label="Traccia Voce e Musica A2"></div>
+                        <!-- Corsie tracce generate dinamicamente (T1, Vn..V1, A1..An) -->
+                        <div id="timeline-tracks-container" class="timeline-tracks-container"></div>
+
+                        <!-- Linea guida magnetica (visibile durante snap) -->
+                        <div id="timeline-snap-line" class="timeline-snap-line" hidden aria-hidden="true"></div>
 
                         <!-- Testina di riproduzione (Playhead) -->
                         <div id="timeline-playhead" class="timeline-playhead" aria-hidden="true">

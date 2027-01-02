@@ -1394,6 +1394,16 @@ dialog.modal-dialog[open] {
 .btn-tool-del   { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
 .btn-tool-title { background: linear-gradient(135deg, #a855f7, #ec4899); color: #fff; }
 .btn-tool-rec   { background: linear-gradient(135deg, #ef4444, #f43f5e); color: #fff; }
+.btn-snap {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-muted-light);
+    border-color: var(--border-dark);
+}
+.btn-snap.is-on {
+    background: rgba(251, 191, 36, 0.22);
+    color: #fde047;
+    border-color: rgba(251, 191, 36, 0.65);
+}
 .toolbar-hint {
     font-size: 0.82rem;
     color: var(--text-muted-light);
@@ -1412,17 +1422,20 @@ dialog.modal-dialog[open] {
 .timeline-body {
     flex: 1;
     display: grid;
-    grid-template-columns: 152px 1fr;
+    grid-template-columns: 158px 1fr;
     min-height: 0;
+    overflow-y: auto;
+    align-items: start;
 }
 
 .track-headers {
     background: #18152b;
     border-right: 1px solid var(--border-dark);
-    display: grid;
-    grid-template-rows: 30px 50px 64px 50px 50px;
+    display: flex;
+    flex-direction: column;
 }
 .ruler-corner {
+    height: 30px;
     display: flex;
     align-items: center;
     padding-left: 0.75rem;
@@ -1430,6 +1443,7 @@ dialog.modal-dialog[open] {
     font-weight: 700;
     color: var(--text-muted-light);
     border-bottom: 1px solid var(--border-dark);
+    flex-shrink: 0;
 }
 .track-header {
     display: flex;
@@ -1439,7 +1453,11 @@ dialog.modal-dialog[open] {
     border-bottom: 1px solid var(--border-dark);
     font-weight: 800;
     font-size: 0.82rem;
+    flex-shrink: 0;
 }
+.track-header.row-title  { height: 50px; }
+.track-header.row-visual { height: 64px; }
+.track-header.row-audio  { height: 50px; }
 .track-header small {
     font-weight: 600;
     font-size: 0.7rem;
@@ -1460,9 +1478,33 @@ dialog.modal-dialog[open] {
 .timeline-canvas {
     position: relative;
     min-width: 100%;
-    height: 100%;
-    display: grid;
-    grid-template-rows: 30px 50px 64px 50px 50px;
+    display: flex;
+    flex-direction: column;
+}
+.timeline-ruler {
+    height: 30px;
+    flex-shrink: 0;
+}
+.timeline-tracks-container {
+    display: flex;
+    flex-direction: column;
+}
+.track-lane.lane-titles { height: 50px; }
+.track-lane.lane-visual { height: 64px; }
+.track-lane.lane-audio  { height: 50px; }
+.track-lane.is-drag-hover {
+    background-color: rgba(251, 191, 36, 0.12);
+}
+
+.timeline-snap-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: #fde047;
+    box-shadow: 0 0 8px rgba(253, 224, 71, 0.85);
+    z-index: 14;
+    pointer-events: none;
 }
 
 /* Barra Doppiaggio dal Vivo */
