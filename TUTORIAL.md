@@ -118,11 +118,17 @@ La timeline ha **4 tracce sovrapposte**:
 - **A1 — 🔊 Audio Video (Verde):** quando aggiungi un video alla timeline, il suo audio viene **separato automaticamente su A1** (così puoi spostarlo, tagliarlo o eliminarlo indipendentemente dal video!). Per video aggiunti prima di questo aggiornamento, seleziona la clip e clicca **🔊 Estrai Audio su Traccia A1** nel pannello a destra.
 - **A2 — 🎙️ Voce / Musica (Corallo/Rosa):** ospita le registrazioni vocali dal microfono e i file musicali, e suona **insieme** ad A1!
 
-### 🎙️ Registrare la Voce o Audio dal Microfono
-1. Sposta la **testina rossa** nel punto della timeline dove vuoi far partire la tua voce.
-2. Clicca **🎙️ Registra Audio** nella barra della timeline.
-3. Premi **🔴 Inizia Registrazione**, parla al microfono (vedrai la barra del volume muoversi!) e premi **⏹️ Ferma Registrazione** quando hai finito.
-4. Riascolta l'anteprima, dai un nome alla clip e clicca **💾 Salva e aggiungi alla Timeline**: la registrazione viene salvata nella libreria condivisa e posizionata subito sulla traccia **A2** in tempo reale per entrambe le bambine!
+### 🎙️ Doppiaggio dal Vivo (Registra Audio mentre gira il Video!)
+1. Sposta la **testina rossa** nel punto della timeline da cui vuoi iniziare a doppiare.
+2. Clicca **🎙️ Doppiaggio (REC)** nella barra della timeline.
+3. Il video parte **subito in riproduzione** mentre il microfono registra la tua voce! Sulla traccia **A2** vedrai allungarsi in diretta la clip rossa di registrazione e in alto la barra con il timer e il livello della voce.
+   - *(Consiglio: lascia attiva la spunta **🔇 Silenzia audio sotto** se non usi le cuffie, così il microfono non registra l'eco delle casse!)*
+4. Quando hai finito, clicca **⏹️ Ferma & Salva** (oppure premi la **Barra Spaziatrice**): la voce viene salvata nella libreria e posizionata esattamente nel punto in cui hai iniziato a parlare!
+
+### 🎬 Esportare la Timeline come Video Completo
+1. Quando il montaggio è finito, clicca **🎬 Esporta Video** in alto a destra.
+2. Scegli il **nome del file** e la **qualità** (*HD 720p* consigliata o *Full HD 1080p*).
+3. Clicca **🚀 Avvia Esportazione**: l'app unisce automaticamente tutti i video, le foto, i titoli in sovraimpressione e le due tracce audio (**A1 + A2**) in un unico file video (`.mp4` o `.webm`) pronto da scaricare e condividere!
 
 #### Tutte le operazioni sulle clip:
 1. **Spostare la Testina Rossa (Playhead):** clicca o trascina in qualsiasi punto del **righello dei secondi** (`0s, 2s, 4s...`) oppure trascina la punta rossa della testina.

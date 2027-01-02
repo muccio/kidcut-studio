@@ -59,6 +59,12 @@
         lastAudio2SeekTs: 0,
         volume: 1,
         isMuted: false,
+
+        // Doppiaggio dal vivo & Export Video
+        isDubbing: false,
+        dubStartPlayhead: 0,
+        dubLiveClipEl: null,
+        isExporting: false,
     };
 
     const MIN_CLIP_DUR = 0.4;
@@ -83,24 +89,35 @@
         projectHeading: document.getElementById('project-title-heading'),
         syncBadge: document.getElementById('sync-status-badge'),
         presenceBar: document.getElementById('presence-bar'),
+        btnOpenExport: document.getElementById('btn-open-export'),
         btnOpenQr: document.getElementById('btn-open-qr'),
         btnLogout: document.getElementById('btn-editor-logout'),
         qrDialog: document.getElementById('qr-dialog'),
         qrContainer: document.getElementById('editor-qrcode'),
         qrUrlText: document.getElementById('editor-qr-url'),
 
-        // Registratore Audio
-        recordDialog: document.getElementById('record-dialog'),
-        btnRecClose: document.getElementById('btn-rec-close'),
-        btnRecCancel: document.getElementById('btn-rec-cancel'),
-        btnRecToggle: document.getElementById('btn-rec-toggle'),
-        btnRecSave: document.getElementById('btn-rec-save'),
-        recTimer: document.getElementById('rec-timer'),
-        recMeterFill: document.getElementById('rec-meter-fill'),
-        recPreviewWrap: document.getElementById('rec-preview-wrap'),
-        recPreview: document.getElementById('rec-preview'),
-        recNameInput: document.getElementById('rec-name-input'),
-        recStatus: document.getElementById('rec-status'),
+        // Barra Doppiaggio dal Vivo
+        dubbingBar: document.getElementById('dubbing-bar'),
+        dubTimer: document.getElementById('dub-timer'),
+        dubMeterFill: document.getElementById('dub-meter-fill'),
+        dubMuteBg: document.getElementById('dub-mute-bg'),
+        btnDubStop: document.getElementById('btn-dub-stop'),
+        btnDubCancel: document.getElementById('btn-dub-cancel'),
+
+        // Dialog Esportazione Video
+        exportDialog: document.getElementById('export-dialog'),
+        btnExportClose: document.getElementById('btn-export-close'),
+        btnExportCancel: document.getElementById('btn-export-cancel'),
+        btnExportStart: document.getElementById('btn-export-start'),
+        exportSettings: document.getElementById('export-settings'),
+        exportFilename: document.getElementById('export-filename'),
+        exportResolution: document.getElementById('export-resolution'),
+        exportProgressWrap: document.getElementById('export-progress-wrap'),
+        exportCanvas: document.getElementById('export-canvas'),
+        exportProgress: document.getElementById('export-progress'),
+        exportStatus: document.getElementById('export-status'),
+        exportDoneWrap: document.getElementById('export-done-wrap'),
+        exportDownloadLink: document.getElementById('export-download-link'),
 
         // Libreria Media
         pcDropzone: document.getElementById('pc-dropzone'),
@@ -1286,26 +1303,29 @@
     }
 
     function applyVolumeState(videoForceMute = null) {
-        const effMuted = state.isMuted || state.volume <= 0;
+        const dubMuted = state.isDubbing && dom.dubMuteBg && dom.dubMuteBg.checked;
+        const effMuted = !state.isExporting && (state.isMuted || state.volume <= 0 || dubMuted);
+        const effVol = state.isExporting ? 1 : state.volume;
         const visualClip = findClipAtTime('visual', state.playhead);
         const shouldMuteVideo = videoForceMute !== null
             ? (effMuted || videoForceMute)
             : (effMuted || Boolean(visualClip && visualClip.muteVideoAudio));
 
         dom.previewVideo.muted = shouldMuteVideo;
-        dom.previewVideo.volume = state.volume;
+        dom.previewVideo.volume = effVol;
         dom.previewAudio.muted = effMuted;
-        dom.previewAudio.volume = state.volume;
+        dom.previewAudio.volume = effVol;
         if (dom.previewAudio2) {
             dom.previewAudio2.muted = effMuted;
-            dom.previewAudio2.volume = state.volume;
+            dom.previewAudio2.volume = effVol;
         }
-        if (dom.btnMute) {
-            dom.btnMute.textContent = effMuted ? '🔇' : '🔊';
-            dom.btnMute.setAttribute('aria-pressed', String(effMuted));
+        if (dom.btnMute && !state.isExporting) {
+            const uiMuted = state.isMuted || state.volume <= 0;
+            dom.btnMute.textContent = uiMuted ? '🔇' : '🔊';
+            dom.btnMute.setAttribute('aria-pressed', String(uiMuted));
         }
-        if (dom.volumeSlider) {
-            dom.volumeSlider.value = String(effMuted ? 0 : state.volume);
+        if (dom.volumeSlider && !state.isExporting) {
+            dom.volumeSlider.value = String((state.isMuted || state.volume <= 0) ? 0 : state.volume);
         }
     }
 
@@ -1451,11 +1471,11 @@
         const next = forceState !== null ? forceState : !state.isPlaying;
         const total = getTotalDuration();
 
-        if (next && total <= 0) {
+        if (next && total <= 0 && !state.isDubbing) {
             setStatus('Aggiungi almeno un video, una foto o un titolo sulla timeline!');
             return;
         }
-        if (next && state.playhead >= total - 0.05) {
+        if (next && !state.isDubbing && total > 0 && state.playhead >= total - 0.05) {
             state.playhead = 0;
         }
 
@@ -1483,7 +1503,13 @@
         const total = getTotalDuration();
         state.playhead = round2(state.playhead + Math.min(dt, 0.1));
 
-        if (state.playhead >= total) {
+        // Durante il doppiaggio dal vivo, allunga la clip rossa in tempo reale su A2
+        if (state.isDubbing && state.dubLiveClipEl) {
+            const elapsed = Math.max(0.2, state.playhead - state.dubStartPlayhead);
+            state.dubLiveClipEl.style.width = `${Math.max(24, elapsed * state.pxPerSec)}px`;
+        }
+
+        if (!state.isDubbing && total > 0 && state.playhead >= total) {
             state.playhead = total;
             updatePlayheadVisual();
             updatePlayerAtPlayhead(false);
@@ -1687,7 +1713,8 @@
             dom.btnInspectorExtractAudio.addEventListener('click', extractAudioFromSelectedVideo);
         }
 
-        setupAudioRecorder();
+        const dubbingApi = setupLiveDubbing();
+        setupVideoExporter();
 
         dom.btnZoomIn.addEventListener('click', () => {
             state.pxPerSec = Math.min(100, state.pxPerSec + 10);
@@ -1726,21 +1753,25 @@
             r.addEventListener('change', () => updateSelectedTitleProp({ bgStyle: r.value }));
         });
 
-        // Scorciatoie da tastiera (Space = Play/Pausa, S = Taglia, Canc/Backspace = Elimina)
+        // Scorciatoie da tastiera (Space = Play/Pausa o Ferma Doppiaggio, S = Taglia, Canc = Elimina)
         window.addEventListener('keydown', (e) => {
             if (dom.editorShell.hidden) return;
-            if (dom.recordDialog && dom.recordDialog.open) return;
+            if (dom.exportDialog && dom.exportDialog.open) return;
             const tag = (e.target && e.target.tagName) || '';
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
 
             if (e.code === 'Space') {
                 e.preventDefault();
-                togglePlay();
+                if (state.isDubbing && dubbingApi) {
+                    dubbingApi.stopAndSave();
+                } else {
+                    togglePlay();
+                }
             } else if (e.key === 's' || e.key === 'S') {
                 e.preventDefault();
                 splitAtPlayhead();
             } else if (e.key === 'Delete' || e.key === 'Backspace') {
-                if (state.selectedClip) {
+                if (state.selectedClip && !state.isDubbing) {
                     e.preventDefault();
                     deleteSelectedClip();
                 }
@@ -1749,10 +1780,10 @@
     }
 
     // =========================================================================
-    // Registratore Audio Integrato (Microfono -> Libreria + Traccia A2)
+    // Doppiaggio dal Vivo (Registra Audio mentre il Video gira sulla Timeline!)
     // =========================================================================
-    function setupAudioRecorder() {
-        if (!dom.btnToolRecord || !dom.recordDialog) return;
+    function setupLiveDubbing() {
+        if (!dom.btnToolRecord || !dom.dubbingBar) return null;
 
         let mediaRecorder = null;
         let mediaStream = null;
@@ -1761,11 +1792,9 @@
         let meterRaf = null;
         let timerInterval = null;
         let chunks = [];
-        let recordedBlob = null;
-        let recordedDuration = 0;
-        let recordedPreviewUrl = null;
         let recStartTs = 0;
         let chosenMime = '';
+        let saveOnStop = false;
 
         function pickMimeType() {
             if (typeof MediaRecorder === 'undefined') return '';
@@ -1781,7 +1810,7 @@
             return '';
         }
 
-        function stopMicResources() {
+        function cleanupMic() {
             if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
             if (meterRaf) { cancelAnimationFrame(meterRaf); meterRaf = null; }
             if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; analyser = null; }
@@ -1789,81 +1818,33 @@
                 mediaStream.getTracks().forEach((tr) => tr.stop());
                 mediaStream = null;
             }
-            dom.recMeterFill.style.width = '0%';
+            if (state.dubLiveClipEl) {
+                state.dubLiveClipEl.remove();
+                state.dubLiveClipEl = null;
+            }
+            if (dom.dubMeterFill) dom.dubMeterFill.style.width = '0%';
+            state.isDubbing = false;
+            dom.dubbingBar.hidden = true;
+            dom.btnToolRecord.textContent = '🎙️ Doppiaggio (REC)';
+            dom.btnToolRecord.disabled = false;
+            applyVolumeState();
         }
 
-        function resetRecorderUI() {
-            stopMicResources();
-            mediaRecorder = null;
-            chunks = [];
-            recordedBlob = null;
-            recordedDuration = 0;
-            if (recordedPreviewUrl) {
-                URL.revokeObjectURL(recordedPreviewUrl);
-                recordedPreviewUrl = null;
-            }
-            dom.recTimer.textContent = '00:00';
-            dom.btnRecToggle.textContent = '🔴 Inizia Registrazione';
-            dom.btnRecToggle.className = 'btn btn-rec-start btn-lg';
-            dom.btnRecToggle.disabled = false;
-            dom.recPreviewWrap.hidden = true;
-            dom.btnRecSave.hidden = true;
-            dom.btnRecSave.disabled = false;
-            dom.recStatus.textContent = '';
-
-            const who = state.session && state.session.user ? state.session.user.name : 'Voce';
-            const now = new Date();
-            const hhmm = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
-            dom.recNameInput.value = `Voce ${who} ${hhmm}`;
-        }
-
-        function closeDialogClean() {
-            if (mediaRecorder && mediaRecorder.state === 'recording') {
-                mediaRecorder.onstop = null;
-                try { mediaRecorder.stop(); } catch { /* ignore */ }
-            }
-            resetRecorderUI();
-            if (dom.recordDialog.open) dom.recordDialog.close();
-        }
-
-        dom.btnToolRecord.addEventListener('click', () => {
-            if (state.isPlaying) togglePlay(false);
-            resetRecorderUI();
-            dom.recordDialog.showModal();
-        });
-
-        dom.btnRecClose.addEventListener('click', closeDialogClean);
-        dom.btnRecCancel.addEventListener('click', closeDialogClean);
-        dom.recordDialog.addEventListener('cancel', (e) => {
-            e.preventDefault();
-            closeDialogClean();
-        });
-
-        dom.btnRecToggle.addEventListener('click', async () => {
-            // Se sta già registrando -> FERMA
-            if (mediaRecorder && mediaRecorder.state === 'recording') {
-                recordedDuration = Math.max(0.5, round2((Date.now() - recStartTs) / 1000));
-                mediaRecorder.stop();
-                stopMicResources();
-                dom.btnRecToggle.textContent = '🔴 Registra di nuovo';
-                dom.btnRecToggle.className = 'btn btn-rec-start btn-lg';
-                return;
-            }
-
-            // Altrimenti -> AVVIA REGISTRAZIONE
+        async function startDubbing() {
+            if (state.isDubbing || state.isExporting) return;
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-                dom.recStatus.textContent = '❌ Il microfono non è disponibile (assicurati di aprire il sito in HTTPS).';
+                setStatus('❌ Il microfono non è disponibile (assicurati di aprire il sito in HTTPS).');
                 return;
             }
+
+            if (state.isPlaying) togglePlay(false);
 
             try {
-                dom.recStatus.textContent = 'Richiesta accesso al microfono...';
+                setStatus('🎙️ Richiesta accesso al microfono...');
                 mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 chosenMime = pickMimeType();
                 chunks = [];
-                recordedBlob = null;
-                dom.recPreviewWrap.hidden = true;
-                dom.btnRecSave.hidden = true;
+                saveOnStop = false;
 
                 mediaRecorder = chosenMime
                     ? new MediaRecorder(mediaStream, { mimeType: chosenMime })
@@ -1873,15 +1854,23 @@
                     if (ev.data && ev.data.size > 0) chunks.push(ev.data);
                 };
 
-                mediaRecorder.onstop = () => {
+                const startPos = round2(state.playhead);
+                state.dubStartPlayhead = startPos;
+                state.isDubbing = true;
+
+                mediaRecorder.onstop = async () => {
+                    const shouldSave = saveOnStop;
                     const finalMime = chosenMime || (mediaRecorder && mediaRecorder.mimeType) || 'audio/webm';
-                    recordedBlob = new Blob(chunks, { type: finalMime });
-                    if (recordedPreviewUrl) URL.revokeObjectURL(recordedPreviewUrl);
-                    recordedPreviewUrl = URL.createObjectURL(recordedBlob);
-                    dom.recPreview.src = recordedPreviewUrl;
-                    dom.recPreviewWrap.hidden = false;
-                    dom.btnRecSave.hidden = false;
-                    dom.recStatus.textContent = `✅ Registrazione pronta (${recordedDuration.toFixed(1)}s)! Ascoltala e clicca Salva.`;
+                    const recordedDuration = Math.max(0.5, round2((Date.now() - recStartTs) / 1000));
+                    const blob = new Blob(chunks, { type: finalMime });
+                    cleanupMic();
+
+                    if (!shouldSave || blob.size === 0) {
+                        setStatus('Doppiaggio annullato.');
+                        return;
+                    }
+
+                    await saveDubbingBlob(blob, recordedDuration, startPos);
                 };
 
                 // Misuratore livello microfono in tempo reale
@@ -1901,43 +1890,78 @@
                             const v = Math.abs(dataArr[i] - 128) / 128;
                             if (v > peak) peak = v;
                         }
-                        dom.recMeterFill.style.width = `${Math.min(100, Math.round(peak * 220))}%`;
+                        if (dom.dubMeterFill) {
+                            dom.dubMeterFill.style.width = `${Math.min(100, Math.round(peak * 220))}%`;
+                        }
                         meterRaf = requestAnimationFrame(drawMeter);
                     };
                     meterRaf = requestAnimationFrame(drawMeter);
-                } catch { /* ignore meter errors */ }
+                } catch { /* ignore */ }
 
+                // Mostra barra doppiaggio + clip rossa in crescita su Traccia A2
+                dom.dubbingBar.hidden = false;
+                dom.dubTimer.textContent = '00:00';
+                dom.btnToolRecord.textContent = '⏹️ Ferma REC';
+
+                if (dom.trackEls.audio2) {
+                    const liveEl = document.createElement('div');
+                    liveEl.className = 'tl-clip clip-recording-live';
+                    liveEl.style.left = `${startPos * state.pxPerSec}px`;
+                    liveEl.style.width = '24px';
+                    liveEl.textContent = '🔴 Registrazione...';
+                    dom.trackEls.audio2.appendChild(liveEl);
+                    state.dubLiveClipEl = liveEl;
+                }
+
+                // Avvia registrazione + riproduzione del video sincronizzata!
                 mediaRecorder.start(200);
                 recStartTs = Date.now();
-                dom.btnRecToggle.textContent = '⏹️ Ferma Registrazione';
-                dom.btnRecToggle.className = 'btn btn-rec-stop btn-lg';
-                dom.recStatus.textContent = '🎙️ Registrazione in corso... Parla al microfono!';
+                togglePlay(true);
+                setStatus('🔴 Doppiaggio attivo! Parla mentre guardi il video — premi ⏹️ Ferma & Salva o Barra Spaziatrice per finire.');
 
                 timerInterval = setInterval(() => {
                     const elapsed = Math.floor((Date.now() - recStartTs) / 1000);
                     const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
                     const ss = String(elapsed % 60).padStart(2, '0');
-                    dom.recTimer.textContent = `${mm}:${ss}`;
+                    dom.dubTimer.textContent = `${mm}:${ss}`;
                 }, 250);
-            } catch (err) {
-                stopMicResources();
-                dom.recStatus.textContent = '❌ Permesso microfono negato o non trovato. Consenti il microfono nel browser e riprova.';
+            } catch {
+                cleanupMic();
+                setStatus('❌ Permesso microfono negato o non trovato. Consenti il microfono nel browser e riprova.');
             }
-        });
+        }
 
-        dom.btnRecSave.addEventListener('click', async () => {
-            if (!recordedBlob) return;
-            dom.btnRecSave.disabled = true;
-            dom.btnRecToggle.disabled = true;
-            dom.recStatus.textContent = '⬆️ Salvataggio audio in corso...';
+        function stopAndSave() {
+            if (!state.isDubbing || !mediaRecorder) return;
+            saveOnStop = true;
+            if (state.isPlaying) togglePlay(false);
+            if (mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+            }
+        }
 
+        function cancelDubbing() {
+            if (!state.isDubbing || !mediaRecorder) return;
+            saveOnStop = false;
+            if (state.isPlaying) togglePlay(false);
+            if (mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+            } else {
+                cleanupMic();
+            }
+        }
+
+        async function saveDubbingBlob(blob, duration, startTime) {
+            setStatus('⬆️ Salvataggio doppiaggio in corso...');
             try {
-                const rawName = (dom.recNameInput.value || 'Registrazione Audio').trim();
-                const isMp4 = (recordedBlob.type || '').includes('mp4');
+                const who = state.session && state.session.user ? state.session.user.name : 'Voce';
+                const now = new Date();
+                const hhmm = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
+                const displayName = `Doppiaggio ${who} ${hhmm}`;
+                const isMp4 = (blob.type || '').includes('mp4');
                 const ext = isMp4 ? 'm4a' : 'webm';
-                const safeBase = rawName.replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'voce';
-                const fileName = `${safeBase}.${ext}`;
-                const file = new File([recordedBlob], fileName, { type: recordedBlob.type || (isMp4 ? 'audio/mp4' : 'audio/webm') });
+                const fileName = `${displayName.replace(/[^a-zA-Z0-9 _-]/g, '')}.${ext}`;
+                const file = new File([blob], fileName, { type: blob.type || (isMp4 ? 'audio/mp4' : 'audio/webm') });
 
                 let fileUrl = '';
                 if (state.session.storageMode === 'firebase_storage' && state.storage) {
@@ -1948,7 +1972,7 @@
                         task.on('state_changed',
                             (snap) => {
                                 const pct = Math.round((snap.bytesTransferred / Math.max(1, snap.totalBytes)) * 100);
-                                dom.recStatus.textContent = `☁️ Caricamento su Cloud ${pct}%...`;
+                                setStatus(`☁️ Salvataggio doppiaggio ${pct}%...`);
                             },
                             reject,
                             resolve
@@ -1957,7 +1981,7 @@
                     fileUrl = await ref.getDownloadURL();
                 } else {
                     const res = await uploadToLocalPhp(file, null, (pct) => {
-                        dom.recStatus.textContent = `⬆️ Caricamento ${pct}%...`;
+                        setStatus(`⬆️ Salvataggio doppiaggio ${pct}%...`);
                     }, 'audio');
                     fileUrl = res.url;
                 }
@@ -1966,10 +1990,10 @@
                 const mediaItem = {
                     id: mediaId,
                     type: 'audio',
-                    name: rawName,
+                    name: displayName,
                     url: fileUrl,
                     thumbnailUrl: null,
-                    duration: recordedDuration || 3,
+                    duration,
                     uploadedBy: state.session.user.id,
                     uploadedByName: state.session.user.name,
                     uploadedByColor: state.session.user.color,
@@ -1977,14 +2001,344 @@
                 };
 
                 await saveMediaItem(mediaItem);
-                await addMediaToTimeline(mediaItem, state.playhead, 1);
-
-                closeDialogClean();
-                setStatus(`🎙️ Audio "${rawName}" salvato e aggiunto sulla Traccia A2!`);
+                await addMediaToTimeline(mediaItem, startTime, 1);
+                setStatus(`✅ Doppiaggio "${displayName}" salvato sulla Traccia A2 da ${startTime.toFixed(1)}s!`);
             } catch (err) {
-                dom.btnRecSave.disabled = false;
-                dom.btnRecToggle.disabled = false;
-                dom.recStatus.textContent = '❌ Errore salvataggio: ' + (err.message || 'Riprova');
+                setStatus('❌ Errore salvataggio doppiaggio: ' + (err.message || 'Riprova'));
+            }
+        }
+
+        dom.btnToolRecord.addEventListener('click', () => {
+            if (state.isDubbing) stopAndSave();
+            else startDubbing();
+        });
+        dom.btnDubStop.addEventListener('click', stopAndSave);
+        dom.btnDubCancel.addEventListener('click', cancelDubbing);
+        if (dom.dubMuteBg) {
+            dom.dubMuteBg.addEventListener('change', () => applyVolumeState());
+        }
+
+        return { stopAndSave, cancelDubbing };
+    }
+
+    // =========================================================================
+    // Esportazione Timeline come Video Completo (Canvas + Web Audio + MediaRecorder)
+    // =========================================================================
+    function setupVideoExporter() {
+        if (!dom.btnOpenExport || !dom.exportDialog) return;
+
+        let exportAudioCtx = null;
+        let exportAudioDest = null;
+        const audioSources = new WeakMap();
+        let activeRecorder = null;
+        let exportRaf = null;
+        let exportDownloadUrl = null;
+        let exportAborted = false;
+
+        function ensureAudioRouting() {
+            if (!exportAudioCtx) {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                exportAudioCtx = new AudioCtx();
+                exportAudioDest = exportAudioCtx.createMediaStreamDestination();
+            }
+            if (exportAudioCtx.state === 'suspended') {
+                exportAudioCtx.resume().catch(() => {});
+            }
+            [dom.previewVideo, dom.previewAudio, dom.previewAudio2].forEach((el) => {
+                if (!el || audioSources.has(el)) return;
+                try {
+                    const src = exportAudioCtx.createMediaElementSource(el);
+                    src.connect(exportAudioDest);
+                    src.connect(exportAudioCtx.destination);
+                    audioSources.set(el, src);
+                } catch { /* ignore if already connected */ }
+            });
+        }
+
+        function pickVideoMimeType() {
+            if (typeof MediaRecorder === 'undefined') return '';
+            const candidates = [
+                'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+                'video/mp4',
+                'video/webm;codecs=vp9,opus',
+                'video/webm;codecs=vp8,opus',
+                'video/webm',
+            ];
+            for (const c of candidates) {
+                if (MediaRecorder.isTypeSupported(c)) return c;
+            }
+            return '';
+        }
+
+        function drawContained(ctx, mediaEl, mediaW, mediaH, canvasW, canvasH) {
+            if (!mediaW || !mediaH) return;
+            const scale = Math.min(canvasW / mediaW, canvasH / mediaH);
+            const dw = mediaW * scale;
+            const dh = mediaH * scale;
+            const dx = (canvasW - dw) / 2;
+            const dy = (canvasH - dh) / 2;
+            ctx.drawImage(mediaEl, dx, dy, dw, dh);
+        }
+
+        function drawTitleOnCanvas(ctx, titleClip, w, h) {
+            const sizeRatio = { sm: 0.045, md: 0.062, lg: 0.082, xl: 0.105 }[titleClip.size || 'lg'] || 0.082;
+            const fontSize = Math.round(h * sizeRatio);
+            const fontFamily = titleClip.font || "'Fredoka', sans-serif";
+
+            if (titleClip.bgStyle === 'full') {
+                const grad = ctx.createLinearGradient(0, 0, w, h);
+                grad.addColorStop(0, '#312e81');
+                grad.addColorStop(1, '#701a75');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, w, h);
+            }
+
+            ctx.save();
+            ctx.font = `700 ${fontSize}px ${fontFamily}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            const maxTextW = w * 0.84;
+            const paragraphs = String(titleClip.text || '').split('\n');
+            const lines = [];
+            paragraphs.forEach((p) => {
+                const words = p.split(' ');
+                let current = '';
+                words.forEach((word) => {
+                    const test = current ? `${current} ${word}` : word;
+                    if (ctx.measureText(test).width > maxTextW && current) {
+                        lines.push(current);
+                        current = word;
+                    } else {
+                        current = test;
+                    }
+                });
+                lines.push(current);
+            });
+
+            const lineHeight = fontSize * 1.22;
+            const totalTextH = lines.length * lineHeight;
+            let maxLineW = 0;
+            lines.forEach((ln) => {
+                const mw = ctx.measureText(ln).width;
+                if (mw > maxLineW) maxLineW = mw;
+            });
+
+            let centerY = h / 2;
+            if (titleClip.position === 'top') centerY = h * 0.12 + totalTextH / 2;
+            else if (titleClip.position === 'bottom') centerY = h * 0.88 - totalTextH / 2;
+
+            if (titleClip.bgStyle === 'pill' && maxLineW > 0) {
+                const padX = fontSize * 0.65;
+                const padY = fontSize * 0.35;
+                const bx = (w - maxLineW) / 2 - padX;
+                const by = centerY - totalTextH / 2 - padY;
+                const bw = maxLineW + padX * 2;
+                const bh = totalTextH + padY * 2;
+                const r = Math.min(24, bh / 3);
+
+                ctx.fillStyle = 'rgba(15, 12, 41, 0.78)';
+                ctx.beginPath();
+                ctx.roundRect(bx, by, bw, bh, r);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+                ctx.lineWidth = Math.max(2, h * 0.004);
+                ctx.stroke();
+            }
+
+            ctx.fillStyle = titleClip.color || '#ffffff';
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+            ctx.shadowBlur = Math.round(fontSize * 0.22);
+            ctx.shadowOffsetY = Math.round(fontSize * 0.06);
+
+            const startY = centerY - totalTextH / 2 + lineHeight / 2;
+            lines.forEach((ln, idx) => {
+                ctx.fillText(ln, w / 2, startY + idx * lineHeight);
+            });
+            ctx.restore();
+        }
+
+        function drawExportFrame(ctx, w, h) {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, w, h);
+
+            const visualClip = findClipAtTime('visual', state.playhead);
+            const titleClip = findClipAtTime('titles', state.playhead);
+
+            if (visualClip && visualClip.mediaId && state.media[visualClip.mediaId]) {
+                try {
+                    if (visualClip.type === 'video' && dom.previewVideo.readyState >= 2) {
+                        drawContained(ctx, dom.previewVideo, dom.previewVideo.videoWidth, dom.previewVideo.videoHeight, w, h);
+                    } else if (visualClip.type === 'image' && dom.previewImage.complete && dom.previewImage.naturalWidth > 0) {
+                        drawContained(ctx, dom.previewImage, dom.previewImage.naturalWidth, dom.previewImage.naturalHeight, w, h);
+                    }
+                } catch { /* ignore CORS taint frame error */ }
+            }
+
+            if (titleClip) {
+                drawTitleOnCanvas(ctx, titleClip, w, h);
+            }
+        }
+
+        function resetExportUI() {
+            if (exportRaf) { cancelAnimationFrame(exportRaf); exportRaf = null; }
+            if (exportDownloadUrl) {
+                URL.revokeObjectURL(exportDownloadUrl);
+                exportDownloadUrl = null;
+            }
+            state.isExporting = false;
+            exportAborted = false;
+            dom.exportSettings.hidden = false;
+            dom.exportProgressWrap.hidden = true;
+            dom.exportDoneWrap.hidden = true;
+            dom.btnExportStart.hidden = false;
+            dom.btnExportStart.disabled = false;
+            dom.btnExportCancel.textContent = 'Chiudi';
+            dom.exportProgress.value = 0;
+
+            const baseTitle = (state.session && state.session.projectTitle) || 'Il_Nostro_Film';
+            dom.exportFilename.value = baseTitle.replace(/[^a-zA-Z0-9 _-]/g, '').trim().replace(/\s+/g, '_') || 'Il_Nostro_Film';
+        }
+
+        function closeExportDialog() {
+            if (state.isExporting) {
+                exportAborted = true;
+                if (activeRecorder && activeRecorder.state === 'recording') {
+                    try { activeRecorder.stop(); } catch { /* ignore */ }
+                }
+                togglePlay(false);
+            }
+            resetExportUI();
+            if (dom.exportDialog.open) dom.exportDialog.close();
+        }
+
+        dom.btnOpenExport.addEventListener('click', () => {
+            if (state.isDubbing) {
+                setStatus('Ferma prima il doppiaggio in corso per esportare il video.');
+                return;
+            }
+            if (getTotalDuration() <= 0) {
+                setStatus('Aggiungi almeno un video, una foto o un titolo sulla timeline prima di esportare!');
+                return;
+            }
+            if (state.isPlaying) togglePlay(false);
+            resetExportUI();
+            dom.exportDialog.showModal();
+        });
+
+        dom.btnExportClose.addEventListener('click', closeExportDialog);
+        dom.btnExportCancel.addEventListener('click', closeExportDialog);
+        dom.exportDialog.addEventListener('cancel', (e) => {
+            e.preventDefault();
+            closeExportDialog();
+        });
+
+        dom.btnExportStart.addEventListener('click', async () => {
+            const total = getTotalDuration();
+            if (total <= 0) return;
+
+            if (typeof MediaRecorder === 'undefined' || !dom.exportCanvas.captureStream) {
+                dom.exportProgressWrap.hidden = false;
+                dom.exportStatus.textContent = '❌ Il tuo browser non supporta l\'esportazione video diretta. Prova con Chrome, Edge o Safari aggiornato.';
+                return;
+            }
+
+            const [wStr, hStr] = (dom.exportResolution.value || '1280x720').split('x');
+            const width = parseInt(wStr, 10) || 1280;
+            const height = parseInt(hStr, 10) || 720;
+            dom.exportCanvas.width = width;
+            dom.exportCanvas.height = height;
+            const ctx = dom.exportCanvas.getContext('2d');
+
+            dom.exportSettings.hidden = true;
+            dom.exportDoneWrap.hidden = true;
+            dom.exportProgressWrap.hidden = false;
+            dom.btnExportStart.hidden = true;
+            dom.btnExportCancel.textContent = 'Annulla Esportazione';
+            dom.exportProgress.value = 0;
+            dom.exportStatus.textContent = 'Preparazione esportazione...';
+
+            try {
+                ensureAudioRouting();
+
+                const canvasStream = dom.exportCanvas.captureStream(30);
+                const tracks = [...canvasStream.getVideoTracks()];
+                if (exportAudioDest && exportAudioDest.stream) {
+                    exportAudioDest.stream.getAudioTracks().forEach((t) => tracks.push(t));
+                }
+                const combinedStream = new MediaStream(tracks);
+
+                const mimeType = pickVideoMimeType();
+                const options = mimeType
+                    ? { mimeType, videoBitsPerSecond: width >= 1920 ? 5000000 : 3000000 }
+                    : { videoBitsPerSecond: 3000000 };
+
+                const exportChunks = [];
+                activeRecorder = new MediaRecorder(combinedStream, options);
+                activeRecorder.ondataavailable = (ev) => {
+                    if (ev.data && ev.data.size > 0) exportChunks.push(ev.data);
+                };
+
+                activeRecorder.onstop = () => {
+                    if (exportRaf) { cancelAnimationFrame(exportRaf); exportRaf = null; }
+                    state.isExporting = false;
+                    applyVolumeState();
+
+                    if (exportAborted) return;
+
+                    const finalMime = mimeType || (activeRecorder && activeRecorder.mimeType) || 'video/webm';
+                    const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
+                    const safeName = (dom.exportFilename.value || 'Il_Nostro_Film').replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'Il_Nostro_Film';
+                    const fullFileName = `${safeName}.${ext}`;
+
+                    const blob = new Blob(exportChunks, { type: finalMime });
+                    if (exportDownloadUrl) URL.revokeObjectURL(exportDownloadUrl);
+                    exportDownloadUrl = URL.createObjectURL(blob);
+
+                    dom.exportProgress.value = 100;
+                    dom.exportStatus.textContent = `✅ Completato! (${(blob.size / (1024 * 1024)).toFixed(1)} MB — ${ext.toUpperCase()})`;
+                    dom.exportDownloadLink.href = exportDownloadUrl;
+                    dom.exportDownloadLink.download = fullFileName;
+                    dom.exportDownloadLink.textContent = `⬇️ Scarica ${fullFileName}`;
+                    dom.exportDoneWrap.hidden = false;
+                    dom.btnExportCancel.textContent = 'Chiudi';
+
+                    // Avvia download automatico
+                    dom.exportDownloadLink.click();
+                };
+
+                state.isExporting = true;
+                exportAborted = false;
+                setPlayhead(0, true);
+                drawExportFrame(ctx, width, height);
+
+                activeRecorder.start(250);
+                togglePlay(true);
+
+                const renderLoop = () => {
+                    if (!state.isExporting || exportAborted) return;
+
+                    drawExportFrame(ctx, width, height);
+                    const pct = Math.min(100, Math.round((state.playhead / Math.max(0.1, total)) * 100));
+                    dom.exportProgress.value = pct;
+                    dom.exportStatus.textContent = `🎬 Esportazione ${pct}% (${formatTimecode(state.playhead)} / ${formatTimecode(total)})`;
+
+                    if (!state.isPlaying || state.playhead >= total) {
+                        drawExportFrame(ctx, width, height);
+                        if (activeRecorder && activeRecorder.state === 'recording') {
+                            activeRecorder.stop();
+                        }
+                        return;
+                    }
+                    exportRaf = requestAnimationFrame(renderLoop);
+                };
+
+                exportRaf = requestAnimationFrame(renderLoop);
+            } catch (err) {
+                state.isExporting = false;
+                togglePlay(false);
+                dom.exportStatus.textContent = '❌ Errore esportazione: ' + (err.message || 'Riprova');
+                dom.btnExportCancel.textContent = 'Chiudi';
             }
         });
     }

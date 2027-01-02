@@ -72,6 +72,7 @@ $config = load_config();
             <div id="presence-bar" class="presence-bar" aria-live="polite" aria-label="Utenti online"></div>
 
             <div class="topbar-actions">
+                <button type="button" id="btn-open-export" class="btn btn-primary btn-sm">🎬 Esporta Video</button>
                 <button type="button" id="btn-open-qr" class="btn btn-secondary btn-sm">📱 Carica da Cellulare</button>
                 <button type="button" id="btn-editor-logout" class="btn btn-danger-outline btn-sm">Esci</button>
             </div>
@@ -113,10 +114,10 @@ $config = load_config();
             <section class="panel panel-player" aria-label="Anteprima video">
                 <div class="stage-wrapper">
                     <div id="preview-stage" class="preview-stage">
-                        <video id="preview-video" playsinline preload="auto" hidden></video>
-                        <img id="preview-image" alt="Anteprima foto sulla timeline" hidden>
-                        <audio id="preview-audio" preload="auto"></audio>
-                        <audio id="preview-audio-2" preload="auto"></audio>
+                        <video id="preview-video" playsinline preload="auto" crossorigin="anonymous" hidden></video>
+                        <img id="preview-image" alt="Anteprima foto sulla timeline" crossorigin="anonymous" hidden>
+                        <audio id="preview-audio" preload="auto" crossorigin="anonymous"></audio>
+                        <audio id="preview-audio-2" preload="auto" crossorigin="anonymous"></audio>
 
                         <div id="preview-empty" class="preview-empty">
                             <span aria-hidden="true">🎞️</span>
@@ -257,7 +258,7 @@ $config = load_config();
                     <button type="button" id="btn-tool-split" class="btn btn-tool btn-tool-cut" title="Taglia la clip selezionata nel punto della testina (S)">✂️ Taglia</button>
                     <button type="button" id="btn-tool-delete" class="btn btn-tool btn-tool-del" title="Elimina la clip selezionata (Canc)">🗑️ Elimina</button>
                     <button type="button" id="btn-tool-add-title" class="btn btn-tool btn-tool-title" title="Aggiungi un nuovo titolo alla posizione della testina">✨ + Titolo</button>
-                    <button type="button" id="btn-tool-record" class="btn btn-tool btn-tool-rec" title="Registra la tua voce o un suono dal microfono">🎙️ Registra Audio</button>
+                    <button type="button" id="btn-tool-record" class="btn btn-tool btn-tool-rec" title="Registra la tua voce mentre gira il video (doppiaggio)">🎙️ Doppiaggio (REC)</button>
                 </div>
 
                 <div class="toolbar-hint" id="timeline-status-msg" role="status" aria-live="polite">
@@ -268,6 +269,24 @@ $config = load_config();
                     <button type="button" id="btn-zoom-out" class="btn btn-secondary btn-sm" aria-label="Riduci zoom timeline">🔍 -</button>
                     <span id="zoom-label" class="zoom-label">40 px/s</span>
                     <button type="button" id="btn-zoom-in" class="btn btn-secondary btn-sm" aria-label="Aumenta zoom timeline">🔍 +</button>
+                </div>
+            </div>
+
+            <!-- BARRA DOPPIAGGIO DAL VIVO (visibile durante la registrazione) -->
+            <div id="dubbing-bar" class="dubbing-bar" hidden>
+                <div class="dub-info">
+                    <span class="dub-dot" aria-hidden="true"></span>
+                    <strong>DOPPIAGGIO IN CORSO</strong>
+                    <span id="dub-timer" class="dub-timer">00:00</span>
+                    <div class="dub-meter" aria-hidden="true"><div id="dub-meter-fill" class="dub-meter-fill"></div></div>
+                </div>
+                <div class="dub-actions">
+                    <label class="dub-mute-toggle">
+                        <input type="checkbox" id="dub-mute-bg" checked>
+                        <span>🔇 Silenzia audio sotto (evita eco)</span>
+                    </label>
+                    <button type="button" id="btn-dub-stop" class="btn btn-primary btn-sm">⏹️ Ferma &amp; Salva</button>
+                    <button type="button" id="btn-dub-cancel" class="btn btn-danger-outline btn-sm">✖️ Annulla</button>
                 </div>
             </div>
 
@@ -336,36 +355,43 @@ $config = load_config();
         </form>
     </dialog>
 
-    <!-- DIALOG NATIVO REGISTRAZIONE AUDIO DAL MICROFONO -->
-    <dialog id="record-dialog" class="modal-dialog" closedby="closerequest" aria-labelledby="record-dialog-title">
+    <!-- DIALOG NATIVO ESPORTAZIONE VIDEO COMPLETO -->
+    <dialog id="export-dialog" class="modal-dialog export-dialog" closedby="closerequest" aria-labelledby="export-dialog-title">
         <div class="dialog-header">
-            <h1 id="record-dialog-title">🎙️ Registra Voce o Audio</h1>
-            <button type="button" id="btn-rec-close" class="btn-icon" aria-label="Chiudi registratore">✖️</button>
+            <h1 id="export-dialog-title">🎬 Esporta il Video Completo</h1>
+            <button type="button" id="btn-export-close" class="btn-icon" aria-label="Chiudi finestra esportazione">✖️</button>
         </div>
-        <div class="dialog-body rec-body">
-            <p class="muted">Registra la tua voce o un effetto sonoro: verrà salvato nella libreria e aggiunto subito sulla traccia <strong>🎙️ Voce / Musica (A2)</strong>!</p>
+        <div class="dialog-body export-body">
+            <p class="muted">Unisce tutti i <strong>video, foto, titoli e tracce audio (A1 + A2)</strong> in un unico file video da scaricare sul computer.</p>
 
-            <div class="rec-stage">
-                <div id="rec-timer" class="rec-timer">00:00</div>
-                <div class="rec-meter" aria-hidden="true">
-                    <div id="rec-meter-fill" class="rec-meter-fill"></div>
-                </div>
-                <button type="button" id="btn-rec-toggle" class="btn btn-rec-start btn-lg" autofocus>🔴 Inizia Registrazione</button>
-            </div>
-
-            <div id="rec-preview-wrap" class="rec-preview-wrap" hidden>
-                <audio id="rec-preview" controls></audio>
+            <div id="export-settings" class="stack-form">
                 <div class="field">
-                    <label for="rec-name-input">Nome della registrazione</label>
-                    <input type="text" id="rec-name-input" maxlength="60" placeholder="Es. Voce di Sofia">
+                    <label for="export-filename">Nome del file video</label>
+                    <input type="text" id="export-filename" maxlength="60" value="Il_Nostro_Film">
+                </div>
+                <div class="field">
+                    <label for="export-resolution">Qualità video</label>
+                    <select id="export-resolution">
+                        <option value="1280x720" selected>HD 720p (1280×720 — Veloce e consigliata)</option>
+                        <option value="1920x1080">Full HD 1080p (1920×1080 — Alta qualità)</option>
+                    </select>
                 </div>
             </div>
 
-            <p id="rec-status" class="hint" role="status" aria-live="polite"></p>
+            <div id="export-progress-wrap" class="export-progress-wrap" hidden>
+                <canvas id="export-canvas" class="export-preview-canvas" width="1280" height="720"></canvas>
+                <progress id="export-progress" max="100" value="0"></progress>
+                <p id="export-status" class="export-status" role="status" aria-live="polite">Preparazione...</p>
+            </div>
+
+            <div id="export-done-wrap" class="export-done-wrap" hidden>
+                <p class="alert alert-success">✅ Video esportato con successo! Clicca qui sotto se il download non è partito da solo.</p>
+                <a id="export-download-link" class="btn btn-primary btn-block" download>⬇️ Scarica il Video</a>
+            </div>
         </div>
         <div class="dialog-footer rec-footer">
-            <button type="button" id="btn-rec-cancel" class="btn btn-secondary">Annulla</button>
-            <button type="button" id="btn-rec-save" class="btn btn-primary" hidden>💾 Salva e aggiungi alla Timeline</button>
+            <button type="button" id="btn-export-cancel" class="btn btn-secondary">Chiudi</button>
+            <button type="button" id="btn-export-start" class="btn btn-primary" autofocus>🚀 Avvia Esportazione</button>
         </div>
     </dialog>
 
