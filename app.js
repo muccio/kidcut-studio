@@ -1302,42 +1302,58 @@
         ) || null;
     }
 
+    function setMediaAudioProps(el, muted, volume) {
+        if (!el) return;
+        if (el.muted !== muted) el.muted = muted;
+        if (Math.abs(el.volume - volume) > 0.005) el.volume = volume;
+    }
+
     function applyVolumeState(videoForceMute = null) {
         const dubMuted = state.isDubbing && dom.dubMuteBg && dom.dubMuteBg.checked;
-        const effMuted = !state.isExporting && (state.isMuted || state.volume <= 0 || dubMuted);
-        const effVol = state.isExporting ? 1 : state.volume;
+        // Durante l'export l'audio viene mixato con Web Audio API (AudioBuffer), quindi silenziamo i tag DOM per evitare doppioni
+        const effMuted = state.isExporting || state.isMuted || state.volume <= 0 || dubMuted;
+        const effVol = state.volume;
         const visualClip = findClipAtTime('visual', state.playhead);
         const shouldMuteVideo = videoForceMute !== null
             ? (effMuted || videoForceMute)
             : (effMuted || Boolean(visualClip && visualClip.muteVideoAudio));
 
-        dom.previewVideo.muted = shouldMuteVideo;
-        dom.previewVideo.volume = effVol;
-        dom.previewAudio.muted = effMuted;
-        dom.previewAudio.volume = effVol;
-        if (dom.previewAudio2) {
-            dom.previewAudio2.muted = effMuted;
-            dom.previewAudio2.volume = effVol;
-        }
+        setMediaAudioProps(dom.previewVideo, shouldMuteVideo, effVol);
+        setMediaAudioProps(dom.previewAudio, effMuted, effVol);
+        setMediaAudioProps(dom.previewAudio2, effMuted, effVol);
+
         if (dom.btnMute && !state.isExporting) {
             const uiMuted = state.isMuted || state.volume <= 0;
-            dom.btnMute.textContent = uiMuted ? '🔇' : '🔊';
-            dom.btnMute.setAttribute('aria-pressed', String(uiMuted));
+            const nextIcon = uiMuted ? '🔇' : '🔊';
+            if (dom.btnMute.textContent !== nextIcon) {
+                dom.btnMute.textContent = nextIcon;
+                dom.btnMute.setAttribute('aria-pressed', String(uiMuted));
+            }
         }
         if (dom.volumeSlider && !state.isExporting) {
-            dom.volumeSlider.value = String((state.isMuted || state.volume <= 0) ? 0 : state.volume);
+            const nextVal = String((state.isMuted || state.volume <= 0) ? 0 : state.volume);
+            if (dom.volumeSlider.value !== nextVal) {
+                dom.volumeSlider.value = nextVal;
+            }
         }
     }
 
     function safePlayMedia(el, videoForceMute = null) {
+        if (!el || el._playPending) return;
         applyVolumeState(videoForceMute);
+        el._playPending = true;
         const p = el.play();
-        if (p && typeof p.catch === 'function') {
-            p.catch((err) => {
+        if (p && typeof p.then === 'function') {
+            p.then(() => {
+                el._playPending = false;
+            }).catch((err) => {
+                el._playPending = false;
                 if (err && err.name === 'NotAllowedError') {
                     setStatus('🔊 Il browser ha bloccato l\'audio automatico: premi ▶️ Play per attivare l\'audio.');
                 }
             });
+        } else {
+            el._playPending = false;
         }
     }
 
@@ -1348,13 +1364,14 @@
             audio2: { m: 'activeAudio2MediaId', c: 'activeAudio2ClipId', p: 'pendingAudio2Seek', l: 'lastAudio2SeekTs' },
         };
         const keys = keyMap[kind];
-        const videoMute = kind === 'video' ? Boolean(clip.muteVideoAudio) : null;
+        const isVideo = kind === 'video';
+        const videoMute = isVideo ? Boolean(clip.muteVideoAudio) : null;
 
         const targetTime = Math.max(0, (clip.trimStart || 0) + (state.playhead - clip.start));
         const mediaChanged = state[keys.m] !== media.id;
         const clipChanged = state[keys.c] !== clip.id;
 
-        if (kind === 'video') {
+        if (isVideo && (mediaChanged || clipChanged || forceSeek)) {
             applyVolumeState(videoMute);
         }
 
@@ -1363,11 +1380,9 @@
             state[keys.c] = clip.id;
             state[keys.p] = targetTime;
             state[keys.l] = performance.now();
+            el._playPending = false;
             el.src = media.url;
             el.load();
-            if (state.isPlaying) {
-                safePlayMedia(el, videoMute);
-            }
             return;
         }
 
@@ -1375,18 +1390,19 @@
 
         if (el.readyState < 1) {
             state[keys.p] = targetTime;
-            if (state.isPlaying && el.paused) {
-                safePlayMedia(el, videoMute);
-            }
             return;
         }
 
         const now = performance.now();
         const drift = Math.abs(el.currentTime - targetTime);
+        // Per l'audio in riproduzione tolleriamo fino a 1.5s prima di fare seek, evitando glitch/scoppiettii!
+        const liveDriftThreshold = isVideo ? 0.65 : 1.5;
+        const seekCooldown = isVideo ? 900 : 1800;
+
         const shouldSeek = forceSeek
             || clipChanged
             || (!state.isPlaying && drift > 0.08)
-            || (state.isPlaying && !el.seeking && el.readyState >= 2 && drift > 0.75 && (now - state[keys.l]) > 800);
+            || (state.isPlaying && !el.seeking && el.readyState >= 2 && drift > liveDriftThreshold && (now - state[keys.l]) > seekCooldown);
 
         if (shouldSeek && !el.seeking) {
             try {
@@ -1395,7 +1411,7 @@
             } catch { /* ignore */ }
         }
 
-        if (state.isPlaying && el.paused) {
+        if (state.isPlaying && el.paused && !el._playPending && el.readyState >= 2) {
             safePlayMedia(el, videoMute);
         } else if (!state.isPlaying && !el.paused) {
             el.pause();
@@ -2022,37 +2038,29 @@
     }
 
     // =========================================================================
-    // Esportazione Timeline come Video Completo (Canvas + Web Audio + MediaRecorder)
+    // Esportazione Timeline come Video Completo (Canvas + Web Audio Multi-Track)
     // =========================================================================
     function setupVideoExporter() {
         if (!dom.btnOpenExport || !dom.exportDialog) return;
 
         let exportAudioCtx = null;
-        let exportAudioDest = null;
-        const audioSources = new WeakMap();
+        let scheduledNodes = [];
+        let preloadedImages = new Map();
         let activeRecorder = null;
         let exportRaf = null;
         let exportDownloadUrl = null;
         let exportAborted = false;
 
-        function ensureAudioRouting() {
-            if (!exportAudioCtx) {
-                const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                exportAudioCtx = new AudioCtx();
-                exportAudioDest = exportAudioCtx.createMediaStreamDestination();
-            }
-            if (exportAudioCtx.state === 'suspended') {
-                exportAudioCtx.resume().catch(() => {});
-            }
-            [dom.previewVideo, dom.previewAudio, dom.previewAudio2].forEach((el) => {
-                if (!el || audioSources.has(el)) return;
-                try {
-                    const src = exportAudioCtx.createMediaElementSource(el);
-                    src.connect(exportAudioDest);
-                    src.connect(exportAudioCtx.destination);
-                    audioSources.set(el, src);
-                } catch { /* ignore if already connected */ }
+        function stopExportAudio() {
+            scheduledNodes.forEach((node) => {
+                try { node.stop(); } catch { /* ignore */ }
+                try { node.disconnect(); } catch { /* ignore */ }
             });
+            scheduledNodes = [];
+            if (exportAudioCtx) {
+                exportAudioCtx.close().catch(() => {});
+                exportAudioCtx = null;
+            }
         }
 
         function pickVideoMimeType() {
@@ -2169,8 +2177,11 @@
                 try {
                     if (visualClip.type === 'video' && dom.previewVideo.readyState >= 2) {
                         drawContained(ctx, dom.previewVideo, dom.previewVideo.videoWidth, dom.previewVideo.videoHeight, w, h);
-                    } else if (visualClip.type === 'image' && dom.previewImage.complete && dom.previewImage.naturalWidth > 0) {
-                        drawContained(ctx, dom.previewImage, dom.previewImage.naturalWidth, dom.previewImage.naturalHeight, w, h);
+                    } else if (visualClip.type === 'image') {
+                        const img = preloadedImages.get(visualClip.mediaId) || dom.previewImage;
+                        if (img && img.complete && img.naturalWidth > 0) {
+                            drawContained(ctx, img, img.naturalWidth, img.naturalHeight, w, h);
+                        }
                     }
                 } catch { /* ignore CORS taint frame error */ }
             }
@@ -2180,8 +2191,53 @@
             }
         }
 
+        async function prepareExportAssets(audioCtx, totalDuration) {
+            // 1. Precarica tutte le immagini usate su V1
+            preloadedImages = new Map();
+            const visualClips = Object.values(state.tracks.visual || {});
+            const imgIds = [...new Set(visualClips.filter((c) => c.type === 'image' && c.mediaId).map((c) => c.mediaId))];
+            await Promise.all(imgIds.map((id) => new Promise((resolve) => {
+                const m = state.media[id];
+                if (!m) { resolve(); return; }
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                img.onload = () => { preloadedImages.set(id, img); resolve(); };
+                img.onerror = () => resolve();
+                img.src = m.url;
+            })));
+
+            // 2. Raccogli TUTTE le clip audio (Traccia A1 + Traccia A2 + eventuali video non silenziati su V1)
+            const allAudioClips = [
+                ...Object.values(state.tracks.audio || {}),
+                ...visualClips.filter((c) => c.type === 'video' && !c.muteVideoAudio),
+            ].filter((c) => c.mediaId && state.media[c.mediaId]);
+
+            // Decodifica ogni file audio unico in AudioBuffer (mix perfetto multi-traccia senza glitch!)
+            const bufferCache = new Map();
+            const uniqueMediaIds = [...new Set(allAudioClips.map((c) => c.mediaId))];
+
+            for (let i = 0; i < uniqueMediaIds.length; i++) {
+                if (exportAborted) return { audioClips: [], bufferCache };
+                const mId = uniqueMediaIds[i];
+                const media = state.media[mId];
+                dom.exportStatus.textContent = `🎵 Preparazione audio (${i + 1}/${uniqueMediaIds.length})...`;
+                try {
+                    const resp = await fetch(media.url);
+                    if (!resp.ok) continue;
+                    const arrBuf = await resp.arrayBuffer();
+                    const decoded = await audioCtx.decodeAudioData(arrBuf);
+                    bufferCache.set(mId, decoded);
+                } catch {
+                    // Se un file non contiene traccia audio o non è decodificabile, lo saltiamo senza bloccare l'export
+                }
+            }
+
+            return { audioClips: allAudioClips, bufferCache };
+        }
+
         function resetExportUI() {
             if (exportRaf) { cancelAnimationFrame(exportRaf); exportRaf = null; }
+            stopExportAudio();
             if (exportDownloadUrl) {
                 URL.revokeObjectURL(exportDownloadUrl);
                 exportDownloadUrl = null;
@@ -2203,6 +2259,7 @@
         function closeExportDialog() {
             if (state.isExporting) {
                 exportAborted = true;
+                stopExportAudio();
                 if (activeRecorder && activeRecorder.state === 'recording') {
                     try { activeRecorder.stop(); } catch { /* ignore */ }
                 }
@@ -2256,16 +2313,40 @@
             dom.btnExportStart.hidden = true;
             dom.btnExportCancel.textContent = 'Annulla Esportazione';
             dom.exportProgress.value = 0;
-            dom.exportStatus.textContent = 'Preparazione esportazione...';
+            dom.exportStatus.textContent = 'Preparazione video e tutte le tracce audio...';
 
             try {
-                ensureAudioRouting();
+                stopExportAudio();
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                exportAudioCtx = new AudioCtx();
+                if (exportAudioCtx.state === 'suspended') {
+                    await exportAudioCtx.resume();
+                }
+
+                const { audioClips, bufferCache } = await prepareExportAssets(exportAudioCtx, total);
+                if (exportAborted) return;
+
+                // Mixer Web Audio dedicato: somma TUTTE le clip di A1 + A2 senza glitch!
+                const exportAudioDest = exportAudioCtx.createMediaStreamDestination();
+                const masterGain = exportAudioCtx.createGain();
+                masterGain.gain.value = 1.0;
+                masterGain.connect(exportAudioDest);
+                // Riproduce il mix anche negli altoparlanti durante l'export
+                masterGain.connect(exportAudioCtx.destination);
+
+                // Keepalive silenzioso continuo per evitare che MediaRecorder chiuda la traccia audio nei silenzi
+                const silentBuf = exportAudioCtx.createBuffer(1, exportAudioCtx.sampleRate, exportAudioCtx.sampleRate);
+                const keepAlive = exportAudioCtx.createBufferSource();
+                keepAlive.buffer = silentBuf;
+                keepAlive.loop = true;
+                keepAlive.connect(masterGain);
+                scheduledNodes.push(keepAlive);
 
                 const canvasStream = dom.exportCanvas.captureStream(30);
-                const tracks = [...canvasStream.getVideoTracks()];
-                if (exportAudioDest && exportAudioDest.stream) {
-                    exportAudioDest.stream.getAudioTracks().forEach((t) => tracks.push(t));
-                }
+                const tracks = [
+                    ...canvasStream.getVideoTracks(),
+                    ...exportAudioDest.stream.getAudioTracks(),
+                ];
                 const combinedStream = new MediaStream(tracks);
 
                 const mimeType = pickVideoMimeType();
@@ -2281,6 +2362,7 @@
 
                 activeRecorder.onstop = () => {
                     if (exportRaf) { cancelAnimationFrame(exportRaf); exportRaf = null; }
+                    stopExportAudio();
                     state.isExporting = false;
                     applyVolumeState();
 
@@ -2303,14 +2385,32 @@
                     dom.exportDoneWrap.hidden = false;
                     dom.btnExportCancel.textContent = 'Chiudi';
 
-                    // Avvia download automatico
                     dom.exportDownloadLink.click();
                 };
 
                 state.isExporting = true;
                 exportAborted = false;
+                applyVolumeState(); // Silenzia i tag DOM <audio>/<video> durante l'export (suona il mixer Web Audio)
                 setPlayhead(0, true);
                 drawExportFrame(ctx, width, height);
+
+                // Schedula con precisione al millisecondo TUTTE le clip di A1 e A2
+                const startAudioAt = exportAudioCtx.currentTime + 0.08;
+                keepAlive.start(startAudioAt);
+                audioClips.forEach((clip) => {
+                    const buf = bufferCache.get(clip.mediaId);
+                    if (!buf) return;
+                    const offset = Math.max(0, Math.min(clip.trimStart || 0, Math.max(0, buf.duration - 0.05)));
+                    const maxPlayable = Math.max(0, buf.duration - offset);
+                    const dur = Math.min(clip.duration || maxPlayable, maxPlayable);
+                    if (dur <= 0.02) return;
+
+                    const src = exportAudioCtx.createBufferSource();
+                    src.buffer = buf;
+                    src.connect(masterGain);
+                    src.start(startAudioAt + Math.max(0, clip.start || 0), offset, dur);
+                    scheduledNodes.push(src);
+                });
 
                 activeRecorder.start(250);
                 togglePlay(true);
@@ -2335,8 +2435,10 @@
 
                 exportRaf = requestAnimationFrame(renderLoop);
             } catch (err) {
+                stopExportAudio();
                 state.isExporting = false;
                 togglePlay(false);
+                applyVolumeState();
                 dom.exportStatus.textContent = '❌ Errore esportazione: ' + (err.message || 'Riprova');
                 dom.btnExportCancel.textContent = 'Chiudi';
             }
