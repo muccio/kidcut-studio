@@ -112,10 +112,17 @@ Lo schermo nero in centro mostra in tempo reale il vostro film esattamente dove 
 
 ### 🎬 Timeline Multi-Traccia (In Basso)
 
-La timeline ha **3 tracce sovrapposte**:
+La timeline ha **4 tracce sovrapposte**:
 - **T1 — ✨ Titoli (Viola/Rosa):** testi in sovraimpressione sopra tutto.
 - **V1 — 🎬 Video & Foto (Blu per i video, Arancione per le foto):** la traccia visiva principale.
-- **A1 — 🎵 Audio (Verde):** musica di sottofondo o registrazioni vocali.
+- **A1 — 🔊 Audio Video (Verde):** quando aggiungi un video alla timeline, il suo audio viene **separato automaticamente su A1** (così puoi spostarlo, tagliarlo o eliminarlo indipendentemente dal video!). Per video aggiunti prima di questo aggiornamento, seleziona la clip e clicca **🔊 Estrai Audio su Traccia A1** nel pannello a destra.
+- **A2 — 🎙️ Voce / Musica (Corallo/Rosa):** ospita le registrazioni vocali dal microfono e i file musicali, e suona **insieme** ad A1!
+
+### 🎙️ Registrare la Voce o Audio dal Microfono
+1. Sposta la **testina rossa** nel punto della timeline dove vuoi far partire la tua voce.
+2. Clicca **🎙️ Registra Audio** nella barra della timeline.
+3. Premi **🔴 Inizia Registrazione**, parla al microfono (vedrai la barra del volume muoversi!) e premi **⏹️ Ferma Registrazione** quando hai finito.
+4. Riascolta l'anteprima, dai un nome alla clip e clicca **💾 Salva e aggiungi alla Timeline**: la registrazione viene salvata nella libreria condivisa e posizionata subito sulla traccia **A2** in tempo reale per entrambe le bambine!
 
 #### Tutte le operazioni sulle clip:
 1. **Spostare la Testina Rossa (Playhead):** clicca o trascina in qualsiasi punto del **righello dei secondi** (`0s, 2s, 4s...`) oppure trascina la punta rossa della testina.

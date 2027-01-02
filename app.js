@@ -53,6 +53,10 @@
         activeAudioClipId: null,
         pendingAudioSeek: null,
         lastAudioSeekTs: 0,
+        activeAudio2MediaId: null,
+        activeAudio2ClipId: null,
+        pendingAudio2Seek: null,
+        lastAudio2SeekTs: 0,
         volume: 1,
         isMuted: false,
     };
@@ -85,6 +89,19 @@
         qrContainer: document.getElementById('editor-qrcode'),
         qrUrlText: document.getElementById('editor-qr-url'),
 
+        // Registratore Audio
+        recordDialog: document.getElementById('record-dialog'),
+        btnRecClose: document.getElementById('btn-rec-close'),
+        btnRecCancel: document.getElementById('btn-rec-cancel'),
+        btnRecToggle: document.getElementById('btn-rec-toggle'),
+        btnRecSave: document.getElementById('btn-rec-save'),
+        recTimer: document.getElementById('rec-timer'),
+        recMeterFill: document.getElementById('rec-meter-fill'),
+        recPreviewWrap: document.getElementById('rec-preview-wrap'),
+        recPreview: document.getElementById('rec-preview'),
+        recNameInput: document.getElementById('rec-name-input'),
+        recStatus: document.getElementById('rec-status'),
+
         // Libreria Media
         pcDropzone: document.getElementById('pc-dropzone'),
         pcFileInput: document.getElementById('pc-file-input'),
@@ -98,6 +115,7 @@
         previewVideo: document.getElementById('preview-video'),
         previewImage: document.getElementById('preview-image'),
         previewAudio: document.getElementById('preview-audio'),
+        previewAudio2: document.getElementById('preview-audio-2'),
         previewEmpty: document.getElementById('preview-empty'),
         previewTitleOverlay: document.getElementById('preview-title-overlay'),
         previewTitleText: document.getElementById('preview-title-text'),
@@ -126,6 +144,7 @@
         clipInfoDur: document.getElementById('clip-info-dur'),
         clipInfoTrimRow: document.getElementById('clip-info-trim-row'),
         clipInfoTrim: document.getElementById('clip-info-trim'),
+        btnInspectorExtractAudio: document.getElementById('btn-inspector-extract-audio'),
         btnInspectorSplit: document.getElementById('btn-inspector-split'),
         btnInspectorDelete: document.getElementById('btn-inspector-delete'),
 
@@ -133,6 +152,7 @@
         btnToolSplit: document.getElementById('btn-tool-split'),
         btnToolDelete: document.getElementById('btn-tool-delete'),
         btnToolAddTitle: document.getElementById('btn-tool-add-title'),
+        btnToolRecord: document.getElementById('btn-tool-record'),
         btnZoomOut: document.getElementById('btn-zoom-out'),
         btnZoomIn: document.getElementById('btn-zoom-in'),
         zoomLabel: document.getElementById('zoom-label'),
@@ -146,6 +166,7 @@
             titles: document.getElementById('track-titles'),
             visual: document.getElementById('track-visual'),
             audio: document.getElementById('track-audio'),
+            audio2: document.getElementById('track-audio-2'),
         },
     };
 
@@ -706,7 +727,7 @@
         }
     }
 
-    function uploadToLocalPhp(file, thumbnail, onProgress) {
+    function uploadToLocalPhp(file, thumbnail, onProgress, mediaType = '') {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest();
             xhr.open('POST', 'api.php?action=upload_local');
@@ -726,25 +747,32 @@
             const fd = new FormData();
             fd.append('file', file);
             if (thumbnail) fd.append('thumbnail', thumbnail);
+            if (mediaType) fd.append('mediaType', mediaType);
             xhr.send(fd);
         });
     }
 
     // =========================================================================
-    // Creazione Clip (Video, Foto, Audio, Titoli)
+    // Creazione Clip (Video + Audio separato su A1, Foto, Audio su A2, Titoli)
     // =========================================================================
-    function getTrackEndTime(trackName) {
+    function getTrackEndTime(trackName, audioLane = null) {
         let end = 0;
         Object.values(state.tracks[trackName] || {}).forEach((c) => {
+            if (trackName === 'audio' && audioLane !== null && (c.lane || 0) !== audioLane) return;
             const e = (c.start || 0) + (c.duration || 0);
             if (e > end) end = e;
         });
         return Math.round(end * 100) / 100;
     }
 
-    async function addMediaToTimeline(mediaItem, dropStartTime = null) {
+    async function addMediaToTimeline(mediaItem, dropStartTime = null, targetAudioLane = null) {
         const track = mediaItem.type === 'audio' ? 'audio' : 'visual';
-        const start = dropStartTime !== null ? Math.max(0, round2(dropStartTime)) : getTrackEndTime(track);
+        const audioLane = mediaItem.type === 'audio'
+            ? (targetAudioLane !== null ? targetAudioLane : 1)
+            : 0;
+        const start = dropStartTime !== null
+            ? Math.max(0, round2(dropStartTime))
+            : getTrackEndTime(track, track === 'audio' ? audioLane : null);
         const sourceDur = mediaItem.duration || (mediaItem.type === 'image' ? 4 : 5);
         const duration = mediaItem.type === 'image' ? 4 : sourceDur;
 
@@ -760,11 +788,70 @@
             sourceDuration: round2(sourceDur),
         };
 
+        if (mediaItem.type === 'audio') {
+            clip.lane = audioLane;
+        }
+
+        if (mediaItem.type === 'video') {
+            // Separa automaticamente l'audio del video sulla Traccia A1!
+            clip.muteVideoAudio = true;
+            await upsertClip('visual', clip);
+
+            const audioClip = {
+                id: 'a_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                mediaId: mediaItem.id,
+                type: 'audio',
+                lane: 0,
+                isVideoAudio: true,
+                linkedVideoClipId: clip.id,
+                name: mediaItem.name,
+                start,
+                duration: round2(duration),
+                trimStart: 0,
+                trimEnd: round2(sourceDur),
+                sourceDuration: round2(sourceDur),
+            };
+            await upsertClip('audio', audioClip);
+            selectClip('visual', clip.id);
+            renderTimeline();
+            updatePlayerAtPlayhead(true);
+            setStatus(`🎬 Video aggiunto su V1 e audio separato su Traccia A1!`);
+            return;
+        }
+
         await upsertClip(track, clip);
         selectClip(track, clip.id);
         renderTimeline();
         updatePlayerAtPlayhead(true);
         setStatus(`Aggiunta clip "${clip.name}" sulla timeline!`);
+    }
+
+    async function extractAudioFromSelectedVideo() {
+        const clip = getSelectedClipObj();
+        if (!clip || clip.type !== 'video' || !state.selectedClip) return;
+
+        const updatedVideo = { ...clip, muteVideoAudio: true };
+        await upsertClip('visual', updatedVideo);
+
+        const audioClip = {
+            id: 'a_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            mediaId: clip.mediaId,
+            type: 'audio',
+            lane: 0,
+            isVideoAudio: true,
+            linkedVideoClipId: clip.id,
+            name: clip.name,
+            start: clip.start,
+            duration: clip.duration,
+            trimStart: clip.trimStart || 0,
+            trimEnd: clip.trimEnd || clip.duration,
+            sourceDuration: clip.sourceDuration || clip.duration,
+        };
+        await upsertClip('audio', audioClip);
+        renderTimeline();
+        renderInspector();
+        updatePlayerAtPlayhead(true);
+        setStatus('🔊 Audio estratto sulla Traccia A1! Ora puoi spostarlo, tagliarlo o eliminarlo.');
     }
 
     async function addTitleClip() {
@@ -941,6 +1028,10 @@
             } else {
                 dom.clipInfoTrimRow.hidden = true;
             }
+
+            if (dom.btnInspectorExtractAudio) {
+                dom.btnInspectorExtractAudio.hidden = !(clip.type === 'video' && !clip.muteVideoAudio);
+            }
         }
     }
 
@@ -984,7 +1075,7 @@
 
         // Griglia di sfondo allineata ai secondi
         Object.values(dom.trackEls).forEach((lane) => {
-            lane.style.backgroundSize = `${state.pxPerSec}px 100%`;
+            if (lane) lane.style.backgroundSize = `${state.pxPerSec}px 100%`;
         });
 
         // Righello temporale
@@ -1006,15 +1097,21 @@
             }
         });
 
-        // Render clip per ogni traccia
-        ['titles', 'visual', 'audio'].forEach((trackName) => {
-            const lane = dom.trackEls[trackName];
-            lane.textContent = '';
+        // Pulisci tutte le corsie
+        Object.values(dom.trackEls).forEach((lane) => {
+            if (lane) lane.textContent = '';
+        });
 
+        // Render clip per ogni traccia (audio lane 0 -> A1, audio lane 1 -> A2)
+        ['titles', 'visual', 'audio'].forEach((trackName) => {
             const clips = Object.values(state.tracks[trackName] || {}).sort((a, b) => (a.start || 0) - (b.start || 0));
             clips.forEach((clip) => {
+                const isVoiceLane = trackName === 'audio' && (clip.lane || 0) === 1;
+                const lane = isVoiceLane ? dom.trackEls.audio2 : dom.trackEls[trackName];
+                if (!lane) return;
+
                 const el = document.createElement('div');
-                el.className = `tl-clip clip-${clip.type}`;
+                el.className = `tl-clip clip-${clip.type}` + (isVoiceLane ? ' clip-audio-voice' : '');
                 el.style.left = `${(clip.start || 0) * state.pxPerSec}px`;
                 el.style.width = `${Math.max(24, (clip.duration || 1) * state.pxPerSec)}px`;
                 el.dataset.clipId = clip.id;
@@ -1040,9 +1137,9 @@
                 hLeft.title = 'Trascina per accorciare/allungare l\'inizio';
                 hLeft.addEventListener('pointerdown', (e) => beginClipDrag(e, trackName, clip, 'trim-left'));
 
-                // Miniatura opzionale
+                // Miniatura opzionale (solo su V1 video/foto)
                 const mediaItem = clip.mediaId ? state.media[clip.mediaId] : null;
-                if (mediaItem && mediaItem.thumbnailUrl && clip.duration * state.pxPerSec > 70) {
+                if (trackName === 'visual' && mediaItem && mediaItem.thumbnailUrl && clip.duration * state.pxPerSec > 70) {
                     const img = document.createElement('img');
                     img.className = 'clip-thumb-mini';
                     img.src = mediaItem.thumbnailUrl;
@@ -1055,8 +1152,11 @@
                 lbl.className = 'clip-label';
                 if (clip.type === 'title') {
                     lbl.textContent = `✨ ${clip.text || 'Titolo'}`;
+                } else if (trackName === 'audio') {
+                    const ico = clip.isVideoAudio ? '🔊' : (isVoiceLane ? '🎙️' : '🎵');
+                    lbl.textContent = `${ico} ${clip.name || 'Audio'}`;
                 } else {
-                    const ico = clip.type === 'video' ? '🎬' : (clip.type === 'image' ? '🖼️' : '🎵');
+                    const ico = clip.type === 'video' ? '🎬' : '🖼️';
                     lbl.textContent = `${ico} ${clip.name || 'Clip'}`;
                 }
 
@@ -1177,18 +1277,29 @@
         dom.timelineRuler.setAttribute('aria-valuenow', String(state.playhead));
     }
 
-    function findClipAtTime(trackName, t) {
+    function findClipAtTime(trackName, t, audioLane = null) {
         return Object.values(state.tracks[trackName] || {}).find(
-            (c) => t >= (c.start || 0) && t < (c.start || 0) + (c.duration || 0)
+            (c) => (audioLane === null || (c.lane || 0) === audioLane)
+                && t >= (c.start || 0)
+                && t < (c.start || 0) + (c.duration || 0)
         ) || null;
     }
 
-    function applyVolumeState() {
+    function applyVolumeState(videoForceMute = null) {
         const effMuted = state.isMuted || state.volume <= 0;
-        dom.previewVideo.muted = effMuted;
+        const visualClip = findClipAtTime('visual', state.playhead);
+        const shouldMuteVideo = videoForceMute !== null
+            ? (effMuted || videoForceMute)
+            : (effMuted || Boolean(visualClip && visualClip.muteVideoAudio));
+
+        dom.previewVideo.muted = shouldMuteVideo;
         dom.previewVideo.volume = state.volume;
         dom.previewAudio.muted = effMuted;
         dom.previewAudio.volume = state.volume;
+        if (dom.previewAudio2) {
+            dom.previewAudio2.muted = effMuted;
+            dom.previewAudio2.volume = state.volume;
+        }
         if (dom.btnMute) {
             dom.btnMute.textContent = effMuted ? '🔇' : '🔊';
             dom.btnMute.setAttribute('aria-pressed', String(effMuted));
@@ -1198,8 +1309,8 @@
         }
     }
 
-    function safePlayMedia(el) {
-        applyVolumeState();
+    function safePlayMedia(el, videoForceMute = null) {
+        applyVolumeState(videoForceMute);
         const p = el.play();
         if (p && typeof p.catch === 'function') {
             p.catch((err) => {
@@ -1211,35 +1322,41 @@
     }
 
     function syncMediaElement(el, clip, media, kind, forceSeek) {
-        const isVideo = kind === 'video';
-        const mediaIdKey = isVideo ? 'activeVideoMediaId' : 'activeAudioMediaId';
-        const clipIdKey = isVideo ? 'activeVideoClipId' : 'activeAudioClipId';
-        const pendingKey = isVideo ? 'pendingVideoSeek' : 'pendingAudioSeek';
-        const lastSeekKey = isVideo ? 'lastVideoSeekTs' : 'lastAudioSeekTs';
+        const keyMap = {
+            video:  { m: 'activeVideoMediaId',  c: 'activeVideoClipId',  p: 'pendingVideoSeek',  l: 'lastVideoSeekTs' },
+            audio:  { m: 'activeAudioMediaId',  c: 'activeAudioClipId',  p: 'pendingAudioSeek',  l: 'lastAudioSeekTs' },
+            audio2: { m: 'activeAudio2MediaId', c: 'activeAudio2ClipId', p: 'pendingAudio2Seek', l: 'lastAudio2SeekTs' },
+        };
+        const keys = keyMap[kind];
+        const videoMute = kind === 'video' ? Boolean(clip.muteVideoAudio) : null;
 
         const targetTime = Math.max(0, (clip.trimStart || 0) + (state.playhead - clip.start));
-        const mediaChanged = state[mediaIdKey] !== media.id;
-        const clipChanged = state[clipIdKey] !== clip.id;
+        const mediaChanged = state[keys.m] !== media.id;
+        const clipChanged = state[keys.c] !== clip.id;
+
+        if (kind === 'video') {
+            applyVolumeState(videoMute);
+        }
 
         if (mediaChanged) {
-            state[mediaIdKey] = media.id;
-            state[clipIdKey] = clip.id;
-            state[pendingKey] = targetTime;
-            state[lastSeekKey] = performance.now();
+            state[keys.m] = media.id;
+            state[keys.c] = clip.id;
+            state[keys.p] = targetTime;
+            state[keys.l] = performance.now();
             el.src = media.url;
             el.load();
             if (state.isPlaying) {
-                safePlayMedia(el);
+                safePlayMedia(el, videoMute);
             }
             return;
         }
 
-        state[clipIdKey] = clip.id;
+        state[keys.c] = clip.id;
 
         if (el.readyState < 1) {
-            state[pendingKey] = targetTime;
+            state[keys.p] = targetTime;
             if (state.isPlaying && el.paused) {
-                safePlayMedia(el);
+                safePlayMedia(el, videoMute);
             }
             return;
         }
@@ -1249,17 +1366,17 @@
         const shouldSeek = forceSeek
             || clipChanged
             || (!state.isPlaying && drift > 0.08)
-            || (state.isPlaying && !el.seeking && el.readyState >= 2 && drift > 0.75 && (now - state[lastSeekKey]) > 800);
+            || (state.isPlaying && !el.seeking && el.readyState >= 2 && drift > 0.75 && (now - state[keys.l]) > 800);
 
         if (shouldSeek && !el.seeking) {
             try {
                 el.currentTime = targetTime;
-                state[lastSeekKey] = now;
+                state[keys.l] = now;
             } catch { /* ignore */ }
         }
 
         if (state.isPlaying && el.paused) {
-            safePlayMedia(el);
+            safePlayMedia(el, videoMute);
         } else if (!state.isPlaying && !el.paused) {
             el.pause();
         }
@@ -1269,7 +1386,8 @@
         const t = state.playhead;
         const visualClip = findClipAtTime('visual', t);
         const titleClip = findClipAtTime('titles', t);
-        const audioClip = findClipAtTime('audio', t);
+        const audioClip1 = findClipAtTime('audio', t, 0);
+        const audioClip2 = findClipAtTime('audio', t, 1);
 
         // 1. Traccia Visiva (Video o Foto)
         if (visualClip && visualClip.mediaId && state.media[visualClip.mediaId]) {
@@ -1298,13 +1416,22 @@
             dom.previewEmpty.hidden = Boolean(titleClip);
         }
 
-        // 2. Traccia Audio
-        if (audioClip && audioClip.mediaId && state.media[audioClip.mediaId]) {
-            const media = state.media[audioClip.mediaId];
-            syncMediaElement(dom.previewAudio, audioClip, media, 'audio', forceSeek);
+        // 2a. Traccia Audio A1 (Audio Video)
+        if (audioClip1 && audioClip1.mediaId && state.media[audioClip1.mediaId]) {
+            const media = state.media[audioClip1.mediaId];
+            syncMediaElement(dom.previewAudio, audioClip1, media, 'audio', forceSeek);
         } else {
             if (!dom.previewAudio.paused) dom.previewAudio.pause();
             state.activeAudioClipId = null;
+        }
+
+        // 2b. Traccia Audio A2 (Voce / Musica)
+        if (dom.previewAudio2 && audioClip2 && audioClip2.mediaId && state.media[audioClip2.mediaId]) {
+            const media = state.media[audioClip2.mediaId];
+            syncMediaElement(dom.previewAudio2, audioClip2, media, 'audio2', forceSeek);
+        } else if (dom.previewAudio2) {
+            if (!dom.previewAudio2.paused) dom.previewAudio2.pause();
+            state.activeAudio2ClipId = null;
         }
 
         // 3. Traccia Titoli (Overlay)
@@ -1344,6 +1471,7 @@
             if (state.rafId) cancelAnimationFrame(state.rafId);
             if (!dom.previewVideo.paused) dom.previewVideo.pause();
             if (!dom.previewAudio.paused) dom.previewAudio.pause();
+            if (dom.previewAudio2 && !dom.previewAudio2.paused) dom.previewAudio2.pause();
         }
     }
 
@@ -1428,7 +1556,8 @@
         });
 
         // Drop media dalla libreria direttamente sulle tracce
-        Object.entries(dom.trackEls).forEach(([trackName, lane]) => {
+        Object.entries(dom.trackEls).forEach(([, lane]) => {
+            if (!lane) return;
             lane.addEventListener('dragover', (e) => {
                 if (e.dataTransfer.types.includes('text/kidcut-media-id')) {
                     e.preventDefault();
@@ -1444,7 +1573,8 @@
                     const rect = lane.getBoundingClientRect();
                     const x = Math.max(0, e.clientX - rect.left);
                     const dropTime = x / state.pxPerSec;
-                    addMediaToTimeline(state.media[mediaId], dropTime);
+                    const targetLane = lane.dataset.lane !== undefined ? parseInt(lane.dataset.lane, 10) : null;
+                    addMediaToTimeline(state.media[mediaId], dropTime, targetLane);
                 }
             });
 
@@ -1528,6 +1658,22 @@
             }
         });
 
+        if (dom.previewAudio2) {
+            dom.previewAudio2.addEventListener('loadedmetadata', () => {
+                applyVolumeState();
+                if (state.pendingAudio2Seek !== null) {
+                    try {
+                        dom.previewAudio2.currentTime = state.pendingAudio2Seek;
+                        state.lastAudio2SeekTs = performance.now();
+                    } catch { /* ignore */ }
+                    state.pendingAudio2Seek = null;
+                }
+                if (state.isPlaying && dom.previewAudio2.paused) {
+                    safePlayMedia(dom.previewAudio2);
+                }
+            });
+        }
+
         applyVolumeState();
 
         // Toolbar Timeline & Ispettore
@@ -1537,6 +1683,11 @@
         dom.btnInspectorSplit.addEventListener('click', splitAtPlayhead);
         dom.btnToolDelete.addEventListener('click', deleteSelectedClip);
         dom.btnInspectorDelete.addEventListener('click', deleteSelectedClip);
+        if (dom.btnInspectorExtractAudio) {
+            dom.btnInspectorExtractAudio.addEventListener('click', extractAudioFromSelectedVideo);
+        }
+
+        setupAudioRecorder();
 
         dom.btnZoomIn.addEventListener('click', () => {
             state.pxPerSec = Math.min(100, state.pxPerSec + 10);
@@ -1578,6 +1729,7 @@
         // Scorciatoie da tastiera (Space = Play/Pausa, S = Taglia, Canc/Backspace = Elimina)
         window.addEventListener('keydown', (e) => {
             if (dom.editorShell.hidden) return;
+            if (dom.recordDialog && dom.recordDialog.open) return;
             const tag = (e.target && e.target.tagName) || '';
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
 
@@ -1592,6 +1744,247 @@
                     e.preventDefault();
                     deleteSelectedClip();
                 }
+            }
+        });
+    }
+
+    // =========================================================================
+    // Registratore Audio Integrato (Microfono -> Libreria + Traccia A2)
+    // =========================================================================
+    function setupAudioRecorder() {
+        if (!dom.btnToolRecord || !dom.recordDialog) return;
+
+        let mediaRecorder = null;
+        let mediaStream = null;
+        let audioCtx = null;
+        let analyser = null;
+        let meterRaf = null;
+        let timerInterval = null;
+        let chunks = [];
+        let recordedBlob = null;
+        let recordedDuration = 0;
+        let recordedPreviewUrl = null;
+        let recStartTs = 0;
+        let chosenMime = '';
+
+        function pickMimeType() {
+            if (typeof MediaRecorder === 'undefined') return '';
+            const candidates = [
+                'audio/webm;codecs=opus',
+                'audio/webm',
+                'audio/mp4',
+                'audio/ogg;codecs=opus',
+            ];
+            for (const c of candidates) {
+                if (MediaRecorder.isTypeSupported(c)) return c;
+            }
+            return '';
+        }
+
+        function stopMicResources() {
+            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+            if (meterRaf) { cancelAnimationFrame(meterRaf); meterRaf = null; }
+            if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; analyser = null; }
+            if (mediaStream) {
+                mediaStream.getTracks().forEach((tr) => tr.stop());
+                mediaStream = null;
+            }
+            dom.recMeterFill.style.width = '0%';
+        }
+
+        function resetRecorderUI() {
+            stopMicResources();
+            mediaRecorder = null;
+            chunks = [];
+            recordedBlob = null;
+            recordedDuration = 0;
+            if (recordedPreviewUrl) {
+                URL.revokeObjectURL(recordedPreviewUrl);
+                recordedPreviewUrl = null;
+            }
+            dom.recTimer.textContent = '00:00';
+            dom.btnRecToggle.textContent = '🔴 Inizia Registrazione';
+            dom.btnRecToggle.className = 'btn btn-rec-start btn-lg';
+            dom.btnRecToggle.disabled = false;
+            dom.recPreviewWrap.hidden = true;
+            dom.btnRecSave.hidden = true;
+            dom.btnRecSave.disabled = false;
+            dom.recStatus.textContent = '';
+
+            const who = state.session && state.session.user ? state.session.user.name : 'Voce';
+            const now = new Date();
+            const hhmm = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
+            dom.recNameInput.value = `Voce ${who} ${hhmm}`;
+        }
+
+        function closeDialogClean() {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.onstop = null;
+                try { mediaRecorder.stop(); } catch { /* ignore */ }
+            }
+            resetRecorderUI();
+            if (dom.recordDialog.open) dom.recordDialog.close();
+        }
+
+        dom.btnToolRecord.addEventListener('click', () => {
+            if (state.isPlaying) togglePlay(false);
+            resetRecorderUI();
+            dom.recordDialog.showModal();
+        });
+
+        dom.btnRecClose.addEventListener('click', closeDialogClean);
+        dom.btnRecCancel.addEventListener('click', closeDialogClean);
+        dom.recordDialog.addEventListener('cancel', (e) => {
+            e.preventDefault();
+            closeDialogClean();
+        });
+
+        dom.btnRecToggle.addEventListener('click', async () => {
+            // Se sta già registrando -> FERMA
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                recordedDuration = Math.max(0.5, round2((Date.now() - recStartTs) / 1000));
+                mediaRecorder.stop();
+                stopMicResources();
+                dom.btnRecToggle.textContent = '🔴 Registra di nuovo';
+                dom.btnRecToggle.className = 'btn btn-rec-start btn-lg';
+                return;
+            }
+
+            // Altrimenti -> AVVIA REGISTRAZIONE
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+                dom.recStatus.textContent = '❌ Il microfono non è disponibile (assicurati di aprire il sito in HTTPS).';
+                return;
+            }
+
+            try {
+                dom.recStatus.textContent = 'Richiesta accesso al microfono...';
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                chosenMime = pickMimeType();
+                chunks = [];
+                recordedBlob = null;
+                dom.recPreviewWrap.hidden = true;
+                dom.btnRecSave.hidden = true;
+
+                mediaRecorder = chosenMime
+                    ? new MediaRecorder(mediaStream, { mimeType: chosenMime })
+                    : new MediaRecorder(mediaStream);
+
+                mediaRecorder.ondataavailable = (ev) => {
+                    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+                };
+
+                mediaRecorder.onstop = () => {
+                    const finalMime = chosenMime || (mediaRecorder && mediaRecorder.mimeType) || 'audio/webm';
+                    recordedBlob = new Blob(chunks, { type: finalMime });
+                    if (recordedPreviewUrl) URL.revokeObjectURL(recordedPreviewUrl);
+                    recordedPreviewUrl = URL.createObjectURL(recordedBlob);
+                    dom.recPreview.src = recordedPreviewUrl;
+                    dom.recPreviewWrap.hidden = false;
+                    dom.btnRecSave.hidden = false;
+                    dom.recStatus.textContent = `✅ Registrazione pronta (${recordedDuration.toFixed(1)}s)! Ascoltala e clicca Salva.`;
+                };
+
+                // Misuratore livello microfono in tempo reale
+                try {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    audioCtx = new AudioCtx();
+                    const src = audioCtx.createMediaStreamSource(mediaStream);
+                    analyser = audioCtx.createAnalyser();
+                    analyser.fftSize = 256;
+                    src.connect(analyser);
+                    const dataArr = new Uint8Array(analyser.frequencyBinCount);
+                    const drawMeter = () => {
+                        if (!analyser) return;
+                        analyser.getByteTimeDomainData(dataArr);
+                        let peak = 0;
+                        for (let i = 0; i < dataArr.length; i++) {
+                            const v = Math.abs(dataArr[i] - 128) / 128;
+                            if (v > peak) peak = v;
+                        }
+                        dom.recMeterFill.style.width = `${Math.min(100, Math.round(peak * 220))}%`;
+                        meterRaf = requestAnimationFrame(drawMeter);
+                    };
+                    meterRaf = requestAnimationFrame(drawMeter);
+                } catch { /* ignore meter errors */ }
+
+                mediaRecorder.start(200);
+                recStartTs = Date.now();
+                dom.btnRecToggle.textContent = '⏹️ Ferma Registrazione';
+                dom.btnRecToggle.className = 'btn btn-rec-stop btn-lg';
+                dom.recStatus.textContent = '🎙️ Registrazione in corso... Parla al microfono!';
+
+                timerInterval = setInterval(() => {
+                    const elapsed = Math.floor((Date.now() - recStartTs) / 1000);
+                    const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+                    const ss = String(elapsed % 60).padStart(2, '0');
+                    dom.recTimer.textContent = `${mm}:${ss}`;
+                }, 250);
+            } catch (err) {
+                stopMicResources();
+                dom.recStatus.textContent = '❌ Permesso microfono negato o non trovato. Consenti il microfono nel browser e riprova.';
+            }
+        });
+
+        dom.btnRecSave.addEventListener('click', async () => {
+            if (!recordedBlob) return;
+            dom.btnRecSave.disabled = true;
+            dom.btnRecToggle.disabled = true;
+            dom.recStatus.textContent = '⬆️ Salvataggio audio in corso...';
+
+            try {
+                const rawName = (dom.recNameInput.value || 'Registrazione Audio').trim();
+                const isMp4 = (recordedBlob.type || '').includes('mp4');
+                const ext = isMp4 ? 'm4a' : 'webm';
+                const safeBase = rawName.replace(/[^a-zA-Z0-9 _-]/g, '').trim() || 'voce';
+                const fileName = `${safeBase}.${ext}`;
+                const file = new File([recordedBlob], fileName, { type: recordedBlob.type || (isMp4 ? 'audio/mp4' : 'audio/webm') });
+
+                let fileUrl = '';
+                if (state.session.storageMode === 'firebase_storage' && state.storage) {
+                    const storageName = `${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+                    const ref = state.storage.ref(`media/${storageName}`);
+                    const task = ref.put(file);
+                    await new Promise((resolve, reject) => {
+                        task.on('state_changed',
+                            (snap) => {
+                                const pct = Math.round((snap.bytesTransferred / Math.max(1, snap.totalBytes)) * 100);
+                                dom.recStatus.textContent = `☁️ Caricamento su Cloud ${pct}%...`;
+                            },
+                            reject,
+                            resolve
+                        );
+                    });
+                    fileUrl = await ref.getDownloadURL();
+                } else {
+                    const res = await uploadToLocalPhp(file, null, (pct) => {
+                        dom.recStatus.textContent = `⬆️ Caricamento ${pct}%...`;
+                    }, 'audio');
+                    fileUrl = res.url;
+                }
+
+                const mediaId = 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+                const mediaItem = {
+                    id: mediaId,
+                    type: 'audio',
+                    name: rawName,
+                    url: fileUrl,
+                    thumbnailUrl: null,
+                    duration: recordedDuration || 3,
+                    uploadedBy: state.session.user.id,
+                    uploadedByName: state.session.user.name,
+                    uploadedByColor: state.session.user.color,
+                    createdAt: Date.now(),
+                };
+
+                await saveMediaItem(mediaItem);
+                await addMediaToTimeline(mediaItem, state.playhead, 1);
+
+                closeDialogClean();
+                setStatus(`🎙️ Audio "${rawName}" salvato e aggiunto sulla Traccia A2!`);
+            } catch (err) {
+                dom.btnRecSave.disabled = false;
+                dom.btnRecToggle.disabled = false;
+                dom.recStatus.textContent = '❌ Errore salvataggio: ' + (err.message || 'Riprova');
             }
         });
     }

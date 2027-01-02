@@ -116,6 +116,7 @@ $config = load_config();
                         <video id="preview-video" playsinline preload="auto" hidden></video>
                         <img id="preview-image" alt="Anteprima foto sulla timeline" hidden>
                         <audio id="preview-audio" preload="auto"></audio>
+                        <audio id="preview-audio-2" preload="auto"></audio>
 
                         <div id="preview-empty" class="preview-empty">
                             <span aria-hidden="true">🎞️</span>
@@ -241,6 +242,7 @@ $config = load_config();
                         </dl>
                     </div>
                     <div class="inspector-actions">
+                        <button type="button" id="btn-inspector-extract-audio" class="btn btn-secondary btn-block" hidden>🔊 Estrai Audio su Traccia A1</button>
                         <button type="button" id="btn-inspector-split" class="btn btn-secondary btn-block">✂️ Taglia alla testina</button>
                         <button type="button" id="btn-inspector-delete" class="btn btn-danger btn-block">🗑️ Elimina Clip</button>
                     </div>
@@ -255,6 +257,7 @@ $config = load_config();
                     <button type="button" id="btn-tool-split" class="btn btn-tool btn-tool-cut" title="Taglia la clip selezionata nel punto della testina (S)">✂️ Taglia</button>
                     <button type="button" id="btn-tool-delete" class="btn btn-tool btn-tool-del" title="Elimina la clip selezionata (Canc)">🗑️ Elimina</button>
                     <button type="button" id="btn-tool-add-title" class="btn btn-tool btn-tool-title" title="Aggiungi un nuovo titolo alla posizione della testina">✨ + Titolo</button>
+                    <button type="button" id="btn-tool-record" class="btn btn-tool btn-tool-rec" title="Registra la tua voce o un suono dal microfono">🎙️ Registra Audio</button>
                 </div>
 
                 <div class="toolbar-hint" id="timeline-status-msg" role="status" aria-live="polite">
@@ -278,11 +281,15 @@ $config = load_config();
                     </div>
                     <div class="track-header th-visual">
                         <span>🎬 Video &amp; Foto</span>
-                        <small>Principale</small>
+                        <small>Immagini</small>
                     </div>
                     <div class="track-header th-audio">
-                        <span>🎵 Audio</span>
-                        <small>Musica / Voce</small>
+                        <span>🔊 Audio Video</span>
+                        <small>Traccia A1</small>
+                    </div>
+                    <div class="track-header th-audio-2">
+                        <span>🎙️ Voce / Musica</span>
+                        <small>Traccia A2</small>
                     </div>
                 </div>
 
@@ -295,7 +302,8 @@ $config = load_config();
                         <!-- Tracce -->
                         <div id="track-titles" class="track-lane lane-titles" data-track="titles" aria-label="Traccia Titoli"></div>
                         <div id="track-visual" class="track-lane lane-visual" data-track="visual" aria-label="Traccia Video e Foto"></div>
-                        <div id="track-audio" class="track-lane lane-audio" data-track="audio" aria-label="Traccia Audio"></div>
+                        <div id="track-audio" class="track-lane lane-audio" data-track="audio" data-lane="0" aria-label="Traccia Audio Video A1"></div>
+                        <div id="track-audio-2" class="track-lane lane-audio-2" data-track="audio" data-lane="1" aria-label="Traccia Voce e Musica A2"></div>
 
                         <!-- Testina di riproduzione (Playhead) -->
                         <div id="timeline-playhead" class="timeline-playhead" aria-hidden="true">
@@ -326,6 +334,39 @@ $config = load_config();
         <form method="dialog" class="dialog-footer">
             <button type="submit" class="btn btn-primary">Chiudi</button>
         </form>
+    </dialog>
+
+    <!-- DIALOG NATIVO REGISTRAZIONE AUDIO DAL MICROFONO -->
+    <dialog id="record-dialog" class="modal-dialog" closedby="closerequest" aria-labelledby="record-dialog-title">
+        <div class="dialog-header">
+            <h1 id="record-dialog-title">🎙️ Registra Voce o Audio</h1>
+            <button type="button" id="btn-rec-close" class="btn-icon" aria-label="Chiudi registratore">✖️</button>
+        </div>
+        <div class="dialog-body rec-body">
+            <p class="muted">Registra la tua voce o un effetto sonoro: verrà salvato nella libreria e aggiunto subito sulla traccia <strong>🎙️ Voce / Musica (A2)</strong>!</p>
+
+            <div class="rec-stage">
+                <div id="rec-timer" class="rec-timer">00:00</div>
+                <div class="rec-meter" aria-hidden="true">
+                    <div id="rec-meter-fill" class="rec-meter-fill"></div>
+                </div>
+                <button type="button" id="btn-rec-toggle" class="btn btn-rec-start btn-lg" autofocus>🔴 Inizia Registrazione</button>
+            </div>
+
+            <div id="rec-preview-wrap" class="rec-preview-wrap" hidden>
+                <audio id="rec-preview" controls></audio>
+                <div class="field">
+                    <label for="rec-name-input">Nome della registrazione</label>
+                    <input type="text" id="rec-name-input" maxlength="60" placeholder="Es. Voce di Sofia">
+                </div>
+            </div>
+
+            <p id="rec-status" class="hint" role="status" aria-live="polite"></p>
+        </div>
+        <div class="dialog-footer rec-footer">
+            <button type="button" id="btn-rec-cancel" class="btn btn-secondary">Annulla</button>
+            <button type="button" id="btn-rec-save" class="btn btn-primary" hidden>💾 Salva e aggiungi alla Timeline</button>
+        </div>
     </dialog>
 
     <!-- Librerie leggere via CDN: QRCode + Firebase v10 compat -->

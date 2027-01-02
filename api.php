@@ -146,17 +146,20 @@ switch ($action) {
 
         $allowedVideo = ['mp4', 'mov', 'webm', 'm4v'];
         $allowedImage = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
-        $allowedAudio = ['mp3', 'wav', 'm4a', 'ogg', 'aac'];
+        $allowedAudio = ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'weba', 'opus'];
+        $requestedType = (string)($_POST['mediaType'] ?? '');
 
         $mediaType = null;
-        if (in_array($ext, $allowedVideo, true)) {
+        if ($requestedType === 'audio' && in_array($ext, array_merge($allowedAudio, ['webm', 'mp4']), true)) {
+            $mediaType = 'audio';
+        } elseif (in_array($ext, $allowedAudio, true)) {
+            $mediaType = 'audio';
+        } elseif (in_array($ext, $allowedVideo, true)) {
             $mediaType = 'video';
         } elseif (in_array($ext, $allowedImage, true)) {
             $mediaType = 'image';
-        } elseif (in_array($ext, $allowedAudio, true)) {
-            $mediaType = 'audio';
         } else {
-            send_json(['error' => 'Formato file non supportato. Usa MP4, MOV, WebM, JPG, PNG, WebP, MP3 o WAV.'], 415);
+            send_json(['error' => 'Formato file non supportato. Usa MP4, MOV, WebM, JPG, PNG, WebP, MP3, M4A o WAV.'], 415);
         }
 
         // Verifica MIME reale tramite finfo
@@ -165,7 +168,7 @@ switch ($action) {
         $mimePrefix = explode('/', $detectedMime)[0] ?? '';
         $validMime = ($mediaType === 'video' && ($mimePrefix === 'video' || $detectedMime === 'application/octet-stream'))
             || ($mediaType === 'image' && $mimePrefix === 'image')
-            || ($mediaType === 'audio' && ($mimePrefix === 'audio' || $detectedMime === 'video/mp4' || $detectedMime === 'application/octet-stream'));
+            || ($mediaType === 'audio' && ($mimePrefix === 'audio' || $detectedMime === 'video/mp4' || $detectedMime === 'video/webm' || $detectedMime === 'application/octet-stream'));
 
         if (!$validMime) {
             send_json(['error' => 'Il contenuto del file non corrisponde a un file multimediale valido (' . $detectedMime . ').'], 415);
