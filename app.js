@@ -53,9 +53,15 @@
         volume: 1,
         isMuted: false,
 
-        // Tracce dinamiche & Magnete
+        // Tracce dinamiche, Mixer Audio (Volume / Mute / Solo) & Magnete
         visualLanes: Math.max(1, Math.min(5, parseInt(localStorage.getItem('kidcut_vlanes') || '1', 10) || 1)),
         audioLanes: Math.max(2, Math.min(6, parseInt(localStorage.getItem('kidcut_alanes') || '2', 10) || 2)),
+        audioTrackMixer: (() => {
+            try {
+                const parsed = JSON.parse(localStorage.getItem('kidcut_audio_mixer') || '{}');
+                return (parsed && typeof parsed === 'object') ? parsed : {};
+            } catch { return {}; }
+        })(),
         snapEnabled: localStorage.getItem('kidcut_snap') !== 'false',
 
         // Doppiaggio dal vivo & Export Video
@@ -1128,6 +1134,47 @@
         });
     }
 
+    function getTrackMixer(laneIdx) {
+        const key = String(laneIdx);
+        if (!state.audioTrackMixer[key]) {
+            state.audioTrackMixer[key] = { volume: 1, muted: false, solo: false };
+        }
+        const m = state.audioTrackMixer[key];
+        return {
+            volume: typeof m.volume === 'number' ? Math.max(0, Math.min(1, m.volume)) : 1,
+            muted: Boolean(m.muted),
+            solo: Boolean(m.solo),
+        };
+    }
+
+    function saveAudioTrackMixer() {
+        try {
+            localStorage.setItem('kidcut_audio_mixer', JSON.stringify(state.audioTrackMixer));
+        } catch { /* ignore */ }
+    }
+
+    function getEffectiveLaneAudio(laneIdx) {
+        let anySolo = false;
+        for (let i = 0; i < state.audioLanes; i++) {
+            if (getTrackMixer(i).solo) {
+                anySolo = true;
+                break;
+            }
+        }
+        const m = getTrackMixer(laneIdx);
+        const muted = m.muted || (anySolo && !m.solo) || m.volume <= 0;
+        return { muted, volume: muted ? 0 : m.volume };
+    }
+
+    function syncAudioLaneMutedVisuals() {
+        for (let a = 0; a < state.audioLanes; a++) {
+            const laneEl = getTrackLaneElement('audio', a);
+            if (!laneEl) continue;
+            const eff = getEffectiveLaneAudio(a);
+            laneEl.classList.toggle('is-lane-muted', eff.muted);
+        }
+    }
+
     function buildTrackRows() {
         ensureLaneCapacityFromClips();
         dom.trackHeaders.textContent = '';
@@ -1142,15 +1189,94 @@
         const addRow = (headerClass, rowClass, titleText, subText, trackName, laneIdx, laneClass, ariaLabel) => {
             const h = document.createElement('div');
             h.className = `track-header ${headerClass} ${rowClass}`;
-            const sp = document.createElement('span');
-            sp.textContent = titleText;
-            const sm = document.createElement('small');
-            sm.textContent = subText;
-            h.append(sp, sm);
+
+            if (trackName === 'audio') {
+                const mixer = getTrackMixer(laneIdx);
+                const topRow = document.createElement('div');
+                topRow.className = 'track-header-top';
+
+                const sp = document.createElement('span');
+                sp.textContent = titleText;
+
+                const btns = document.createElement('div');
+                btns.className = 'track-mixer-btns';
+
+                const btnM = document.createElement('button');
+                btnM.type = 'button';
+                btnM.className = 'btn-mixer btn-mute-tr' + (mixer.muted ? ' is-active' : '');
+                btnM.textContent = 'M';
+                btnM.title = `Silenzia (Mute) ${titleText}`;
+                btnM.setAttribute('aria-label', `Silenzia ${titleText}`);
+                btnM.setAttribute('aria-pressed', String(mixer.muted));
+                btnM.addEventListener('click', () => {
+                    const cur = getTrackMixer(laneIdx);
+                    state.audioTrackMixer[String(laneIdx)] = { ...cur, muted: !cur.muted };
+                    saveAudioTrackMixer();
+                    renderTimeline();
+                    applyVolumeState();
+                });
+
+                const btnS = document.createElement('button');
+                btnS.type = 'button';
+                btnS.className = 'btn-mixer btn-solo-tr' + (mixer.solo ? ' is-active' : '');
+                btnS.textContent = 'S';
+                btnS.title = `Ascolta solo (Solo) ${titleText}`;
+                btnS.setAttribute('aria-label', `Solo ${titleText}`);
+                btnS.setAttribute('aria-pressed', String(mixer.solo));
+                btnS.addEventListener('click', () => {
+                    const cur = getTrackMixer(laneIdx);
+                    state.audioTrackMixer[String(laneIdx)] = { ...cur, solo: !cur.solo };
+                    saveAudioTrackMixer();
+                    renderTimeline();
+                    applyVolumeState();
+                });
+
+                btns.append(btnM, btnS);
+                topRow.append(sp, btns);
+
+                const volRow = document.createElement('div');
+                volRow.className = 'track-vol-row';
+
+                const slider = document.createElement('input');
+                slider.type = 'range';
+                slider.className = 'track-vol-slider';
+                slider.min = '0';
+                slider.max = '1';
+                slider.step = '0.05';
+                slider.value = String(mixer.volume);
+                slider.setAttribute('aria-label', `Volume ${titleText}`);
+
+                const pct = document.createElement('span');
+                pct.className = 'track-vol-pct';
+                pct.textContent = `${Math.round(mixer.volume * 100)}%`;
+
+                slider.addEventListener('input', () => {
+                    const val = parseFloat(slider.value);
+                    const cur = getTrackMixer(laneIdx);
+                    state.audioTrackMixer[String(laneIdx)] = { ...cur, volume: val };
+                    pct.textContent = `${Math.round(val * 100)}%`;
+                    saveAudioTrackMixer();
+                    syncAudioLaneMutedVisuals();
+                    applyVolumeState();
+                });
+
+                volRow.append(slider, pct);
+                h.append(topRow, volRow);
+            } else {
+                const sp = document.createElement('span');
+                sp.textContent = titleText;
+                const sm = document.createElement('small');
+                sm.textContent = subText;
+                h.append(sp, sm);
+            }
+
             dom.trackHeaders.appendChild(h);
 
             const lane = document.createElement('div');
             lane.className = `track-lane ${laneClass}`;
+            if (trackName === 'audio' && getEffectiveLaneAudio(laneIdx).muted) {
+                lane.classList.add('is-lane-muted');
+            }
             lane.dataset.track = trackName;
             lane.dataset.lane = String(laneIdx);
             lane.style.backgroundSize = `${state.pxPerSec}px 100%`;
@@ -1170,7 +1296,7 @@
             addRow('th-visual', 'row-visual', `🎬 Video V${num}`, sub, 'visual', v, 'lane-visual', `Traccia Video V${num}`);
         }
 
-        // 3. Tracce Audio (da A1 fino a An)
+        // 3. Tracce Audio (da A1 fino a An) con mixer M / S / Volume
         for (let a = 0; a < state.audioLanes; a++) {
             const num = a + 1;
             const isA1 = a === 0;
@@ -1524,16 +1650,19 @@
 
     function applyVolumeState(videoForceMute = null) {
         const dubMuted = state.isDubbing && dom.dubMuteBg && dom.dubMuteBg.checked;
-        const effMuted = state.isExporting || state.isMuted || state.volume <= 0 || dubMuted;
-        const effVol = state.volume;
+        const globalMuted = state.isExporting || state.isMuted || state.volume <= 0 || dubMuted;
+        const globalVol = state.volume;
         const visualClip = findActiveVisualClip(state.playhead);
         const shouldMuteVideo = videoForceMute !== null
-            ? (effMuted || videoForceMute)
-            : (effMuted || Boolean(visualClip && visualClip.muteVideoAudio));
+            ? (globalMuted || videoForceMute)
+            : (globalMuted || Boolean(visualClip && visualClip.muteVideoAudio));
 
-        setMediaAudioProps(dom.previewVideo, shouldMuteVideo, effVol);
-        Object.values(state.audioPlayers).forEach((slot) => {
-            setMediaAudioProps(slot.el, effMuted, effVol);
+        setMediaAudioProps(dom.previewVideo, shouldMuteVideo, globalVol);
+        Object.entries(state.audioPlayers).forEach(([laneKey, slot]) => {
+            const laneEff = getEffectiveLaneAudio(parseInt(laneKey, 10) || 0);
+            const laneMuted = globalMuted || laneEff.muted;
+            const laneVol = Math.max(0, Math.min(1, globalVol * laneEff.volume));
+            setMediaAudioProps(slot.el, laneMuted, laneVol);
         });
 
         if (dom.btnMute && !state.isExporting) {
@@ -2629,6 +2758,15 @@
                 audioClips.forEach((clip) => {
                     const buf = bufferCache.get(clip.mediaId);
                     if (!buf) return;
+
+                    // Rispetta Mute, Solo e Volume della traccia audio anche nel video esportato!
+                    let clipGainVal = 1;
+                    if (clip.type === 'audio') {
+                        const laneEff = getEffectiveLaneAudio(clip.lane || 0);
+                        if (laneEff.muted || laneEff.volume <= 0) return;
+                        clipGainVal = laneEff.volume;
+                    }
+
                     const offset = Math.max(0, Math.min(clip.trimStart || 0, Math.max(0, buf.duration - 0.05)));
                     const maxPlayable = Math.max(0, buf.duration - offset);
                     const dur = Math.min(clip.duration || maxPlayable, maxPlayable);
@@ -2636,7 +2774,10 @@
 
                     const src = exportAudioCtx.createBufferSource();
                     src.buffer = buf;
-                    src.connect(masterGain);
+                    const clipGain = exportAudioCtx.createGain();
+                    clipGain.gain.value = clipGainVal;
+                    src.connect(clipGain);
+                    clipGain.connect(masterGain);
                     src.start(startAudioAt + Math.max(0, clip.start || 0), offset, dur);
                     scheduledNodes.push(src);
                 });

@@ -294,8 +294,8 @@ $config = load_config();
             </div>
 
             <div class="timeline-body">
-                <!-- Intestazioni tracce fisse a sinistra (generate dinamicamente per supportare tracce extra) -->
-                <div id="track-headers" class="track-headers" aria-hidden="true"></div>
+                <!-- Intestazioni tracce fisse a sinistra (con mixer M / S / Volume per tracce audio) -->
+                <div id="track-headers" class="track-headers" aria-label="Intestazioni e mixer tracce"></div>
 
                 <!-- Area scrollabile delle tracce -->
                 <div id="timeline-scroll" class="timeline-scroll">
