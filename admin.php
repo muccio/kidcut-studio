@@ -1062,19 +1062,48 @@ $serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
                         if (resetStatus) resetStatus.textContent = '🧹 Pulizia Firebase (libreria e timeline) in corso...';
 
                         try {
-                            if (storage && latestFbSnapshot && latestFbSnapshot.media) {
-                                const items = Object.values(latestFbSnapshot.media);
-                                for (const m of items) {
+                            // Leggi lo stato più recente prima di eliminare ogni singolo nodo figlio
+                            // (le Regole Firebase consentono .write sui nodi foglia: media/$id, timeline/tracks/$tr/$clipId, presence/$uid)
+                            let curMedia = (latestFbSnapshot && latestFbSnapshot.media) || {};
+                            let curTimeline = (latestFbSnapshot && latestFbSnapshot.timeline) || {};
+                            let curPresence = {};
+
+                            if (baseDbUrl) {
+                                const [mR, tR, pR] = await Promise.all([
+                                    fetch(`${baseDbUrl}/media.json`).then((r) => r.ok ? r.json() : null).catch(() => null),
+                                    fetch(`${baseDbUrl}/timeline.json`).then((r) => r.ok ? r.json() : null).catch(() => null),
+                                    fetch(`${baseDbUrl}/presence.json`).then((r) => r.ok ? r.json() : null).catch(() => null),
+                                ]);
+                                if (mR && typeof mR === 'object') curMedia = mR;
+                                if (tR && typeof tR === 'object') curTimeline = tR;
+                                if (pR && typeof pR === 'object') curPresence = pR;
+                            }
+
+                            if (storage && curMedia) {
+                                for (const m of Object.values(curMedia)) {
                                     if (m && m.url && m.url.includes('firebasestorage')) {
                                         try { await storage.refFromURL(m.url).delete(); } catch { /* ignore */ }
                                     }
                                 }
                             }
-                            await fbRemovePath('media');
-                            await fbRemovePath('timeline/tracks/titles');
-                            await fbRemovePath('timeline/tracks/visual');
-                            await fbRemovePath('timeline/tracks/audio');
-                            await fbRemovePath('presence');
+
+                            const deleteTasks = [];
+                            Object.keys(curMedia || {}).forEach((mId) => {
+                                deleteTasks.push(fbRemovePath(`media/${mId}`).catch(() => {}));
+                            });
+
+                            const tracks = (curTimeline && curTimeline.tracks) || {};
+                            ['titles', 'visual', 'audio'].forEach((tr) => {
+                                Object.keys(tracks[tr] || {}).forEach((cId) => {
+                                    deleteTasks.push(fbRemovePath(`timeline/tracks/${tr}/${cId}`).catch(() => {}));
+                                });
+                            });
+
+                            Object.keys(curPresence || {}).forEach((uId) => {
+                                deleteTasks.push(fbRemovePath(`presence/${uId}`).catch(() => {}));
+                            });
+
+                            await Promise.all(deleteTasks);
                         } catch (err) {
                             console.warn('Pulizia Firebase parziale:', err);
                         }
