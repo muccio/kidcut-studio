@@ -348,7 +348,8 @@ function list_server_upload_files(): array {
         if (!is_file($full)) continue;
         $ext = strtolower(pathinfo($item, PATHINFO_EXTENSION));
         $type = 'file';
-        if (in_array($ext, ['mp4', 'mov', 'webm', 'm4v'], true)) $type = 'video';
+        if ($ext === 'webm' && preg_match('/(voce|doppiaggio|audio)/i', $item)) $type = 'audio';
+        elseif (in_array($ext, ['mp4', 'mov', 'webm', 'm4v'], true)) $type = 'video';
         elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) $type = 'image';
         elseif (in_array($ext, ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'weba', 'opus'], true)) $type = 'audio';
 
@@ -872,11 +873,21 @@ $serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
                 db = firebase.database();
                 if (storageActive) storage = firebase.storage();
 
-                db.ref('/').on('value', (snap) => {
-                    const data = snap.val() || {};
-                    latestFbSnapshot = data;
-                    renderFirebaseMedia(data);
-                });
+                latestFbSnapshot = { media: {}, timeline: { tracks: { titles: {}, visual: {}, audio: {} } } };
+                const onFbErr = (err) => {
+                    if (statsEl) statsEl.textContent = 'Errore lettura Firebase';
+                    if (tableWrap) tableWrap.textContent = '⚠️ Impossibile leggere Firebase: ' + (err && err.message ? err.message : 'controlla le Rules.');
+                };
+
+                db.ref('media').on('value', (snap) => {
+                    latestFbSnapshot.media = snap.val() || {};
+                    renderFirebaseMedia(latestFbSnapshot);
+                }, onFbErr);
+
+                db.ref('timeline').on('value', (snap) => {
+                    latestFbSnapshot.timeline = snap.val() || { tracks: {} };
+                    renderFirebaseMedia(latestFbSnapshot);
+                }, onFbErr);
             }
 
             function renderFirebaseMedia(data) {
