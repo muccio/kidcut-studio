@@ -178,13 +178,204 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $messageType = 'success';
             }
         }
+
+        // 7. Elimina un singolo file da uploads/
+        elseif ($formAction === 'delete_server_file' && $isAdmin) {
+            $fileName = basename((string)($_POST['file_name'] ?? ''));
+            if ($fileName === '' || $fileName === '.htaccess' || str_contains($fileName, '..')) {
+                $message = 'Nome file non valido.';
+                $messageType = 'error';
+            } else {
+                $targetPath = UPLOADS_DIR . '/' . $fileName;
+                if (is_file($targetPath)) {
+                    @unlink($targetPath);
+                    // Rimuovi eventuale thumbnail associata
+                    $baseNoExt = pathinfo($fileName, PATHINFO_FILENAME);
+                    foreach (['jpg', 'png', 'webp'] as $tExt) {
+                        $thumbPath = UPLOADS_DIR . '/' . $baseNoExt . '_thumb.' . $tExt;
+                        if (is_file($thumbPath)) {
+                            @unlink($thumbPath);
+                        }
+                    }
+
+                    // Pulisci eventuali riferimenti in data/project_state.json
+                    $relUrl = 'uploads/' . $fileName;
+                    $localState = load_local_project_state();
+                    $removedMediaIds = [];
+                    if (!empty($localState['media']) && is_array($localState['media'])) {
+                        foreach ($localState['media'] as $mId => $mItem) {
+                            if (($mItem['url'] ?? '') === $relUrl) {
+                                unset($localState['media'][$mId]);
+                                $removedMediaIds[] = $mId;
+                            }
+                        }
+                    }
+                    if (!empty($removedMediaIds) && !empty($localState['timeline']['tracks'])) {
+                        foreach (['titles', 'visual', 'audio'] as $tr) {
+                            if (!empty($localState['timeline']['tracks'][$tr]) && is_array($localState['timeline']['tracks'][$tr])) {
+                                foreach ($localState['timeline']['tracks'][$tr] as $cId => $cItem) {
+                                    if (in_array($cItem['mediaId'] ?? '', $removedMediaIds, true)) {
+                                        unset($localState['timeline']['tracks'][$tr][$cId]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    save_local_project_state($localState);
+
+                    $message = 'File "' . $fileName . '" eliminato dal server.';
+                    $messageType = 'success';
+                } else {
+                    $message = 'File non trovato sul server.';
+                    $messageType = 'error';
+                }
+            }
+        }
+
+        // 8. Scarica Backup Completo (.zip) in locale
+        elseif ($formAction === 'download_backup' && $isAdmin) {
+            $firebaseSnapshotRaw = (string)($_POST['firebase_snapshot'] ?? '');
+            $stamp = date('Ymd_His');
+            $safeProject = preg_replace('/[^a-zA-Z0-9_-]/', '_', (string)($config['projectTitle'] ?? 'kidcut')) ?: 'kidcut';
+
+            $projectInfo = [
+                'exportedAt' => date('c'),
+                'projectTitle' => $config['projectTitle'] ?? 'Il Nostro Film',
+                'storageMode' => $config['storageMode'] ?? 'local_php',
+                'firebaseConfigured' => is_firebase_rtdb_configured($config),
+                'kids' => get_public_kid_profiles($config),
+            ];
+
+            if (class_exists('ZipArchive')) {
+                $tmpZip = tempnam(sys_get_temp_dir(), 'kidcut_bkp_');
+                $zip = new ZipArchive();
+                if ($tmpZip !== false && $zip->open($tmpZip, ZipArchive::OVERWRITE) === true) {
+                    $zip->addFromString('project_info.json', json_encode($projectInfo, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+                    if ($firebaseSnapshotRaw !== '') {
+                        $fbDecoded = json_decode($firebaseSnapshotRaw, true);
+                        if (is_array($fbDecoded)) {
+                            $zip->addFromString('firebase_state.json', json_encode($fbDecoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                            // Crea anche un elenco leggibile di eventuali link cloud
+                            if (!empty($fbDecoded['media']) && is_array($fbDecoded['media'])) {
+                                $lines = ["Elenco file media nel progetto ({$projectInfo['projectTitle']}):", str_repeat('-', 60)];
+                                foreach ($fbDecoded['media'] as $m) {
+                                    $lines[] = sprintf('[%s] %s -> %s', strtoupper((string)($m['type'] ?? 'media')), (string)($m['name'] ?? ''), (string)($m['url'] ?? ''));
+                                }
+                                $zip->addFromString('manifest_media_urls.txt', implode("\n", $lines) . "\n");
+                            }
+                        }
+                    }
+
+                    if (is_file(LOCAL_STATE_FILE)) {
+                        $zip->addFile(LOCAL_STATE_FILE, 'data/project_state.json');
+                    }
+
+                    if (is_dir(UPLOADS_DIR)) {
+                        $items = scandir(UPLOADS_DIR) ?: [];
+                        foreach ($items as $item) {
+                            if ($item === '.' || $item === '..' || $item === '.htaccess') continue;
+                            $full = UPLOADS_DIR . '/' . $item;
+                            if (is_file($full)) {
+                                $zip->addFile($full, 'uploads/' . $item);
+                            }
+                        }
+                    }
+
+                    $zip->close();
+                    $zipName = 'kidcut_backup_' . $safeProject . '_' . $stamp . '.zip';
+                    header('Content-Type: application/zip');
+                    header('Content-Disposition: attachment; filename="' . $zipName . '"');
+                    header('Content-Length: ' . filesize($tmpZip));
+                    header('Cache-Control: no-store');
+                    readfile($tmpZip);
+                    @unlink($tmpZip);
+                    exit;
+                }
+            }
+
+            // Fallback JSON se ZipArchive non è attivo sull'hosting
+            $bundle = [
+                'projectInfo' => $projectInfo,
+                'localState' => load_local_project_state(),
+                'firebaseState' => json_decode($firebaseSnapshotRaw ?: 'null', true),
+            ];
+            header('Content-Type: application/json; charset=utf-8');
+            header('Content-Disposition: attachment; filename="kidcut_backup_' . $safeProject . '_' . $stamp . '.json"');
+            echo json_encode($bundle, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+
+        // 9. Azzera Progetto e Riparti da Vuoto (mantiene password, Firebase e profili bambine)
+        elseif ($formAction === 'reset_project' && $isAdmin) {
+            if (($_POST['confirm_reset'] ?? '') !== '1') {
+                $message = 'Devi spuntare la casella di conferma prima di azzerare il progetto.';
+                $messageType = 'error';
+            } else {
+                $deletedCount = 0;
+                if (is_dir(UPLOADS_DIR)) {
+                    $items = scandir(UPLOADS_DIR) ?: [];
+                    foreach ($items as $item) {
+                        if ($item === '.' || $item === '..' || $item === '.htaccess') continue;
+                        $full = UPLOADS_DIR . '/' . $item;
+                        if (is_file($full) && @unlink($full)) {
+                            $deletedCount++;
+                        }
+                    }
+                }
+                $emptyState = json_decode(json_encode(get_default_project_state()), true);
+                save_local_project_state($emptyState);
+
+                $message = "Progetto azzerato! Rimossi {$deletedCount} file dal server e svuotata la timeline. Password, Firebase e profili delle bambine sono rimasti intatti.";
+                $messageType = 'success';
+            }
+        }
     }
+}
+
+/**
+ * Elenca i file multimediali presenti nella cartella uploads/ del server PHP.
+ */
+function list_server_upload_files(): array {
+    $files = [];
+    if (!is_dir(UPLOADS_DIR)) return $files;
+    $items = scandir(UPLOADS_DIR) ?: [];
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..' || $item === '.htaccess') continue;
+        // Nasconde le thumbnail auto-generate dalla lista principale
+        if (preg_match('/_thumb\.(jpg|png|webp)$/i', $item)) continue;
+        $full = UPLOADS_DIR . '/' . $item;
+        if (!is_file($full)) continue;
+        $ext = strtolower(pathinfo($item, PATHINFO_EXTENSION));
+        $type = 'file';
+        if (in_array($ext, ['mp4', 'mov', 'webm', 'm4v'], true)) $type = 'video';
+        elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) $type = 'image';
+        elseif (in_array($ext, ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'weba', 'opus'], true)) $type = 'audio';
+
+        $files[] = [
+            'name' => $item,
+            'url' => 'uploads/' . $item,
+            'size' => (int)filesize($full),
+            'mtime' => (int)filemtime($full),
+            'type' => $type,
+        ];
+    }
+    usort($files, fn($a, $b) => $b['mtime'] <=> $a['mtime']);
+    return $files;
+}
+
+function format_bytes(int $bytes): string {
+    if ($bytes >= 1048576) return number_format($bytes / 1048576, 1) . ' MB';
+    if ($bytes >= 1024) return number_format($bytes / 1024, 1) . ' KB';
+    return $bytes . ' B';
 }
 
 $rtdbReady = is_firebase_rtdb_configured($config);
 $storageReady = is_firebase_storage_active($config);
 $uploadUrl = get_upload_page_url();
 $avatarPresets = ['🦄', '🦋', '🐼', '🦊', '🐱', '🐰', '🌟', '🎨', '🎬', '🌈', '🍓', '🚀'];
+$serverFiles = $isAdmin ? list_server_upload_files() : [];
+$serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
 ?>
 <!DOCTYPE html>
 <html lang="it">
@@ -469,10 +660,120 @@ $avatarPresets = ['🦄', '🦋', '🐼', '🦊', '🐱', '🐰', '🌟', '🎨'
                     </form>
                 </section>
             </div>
+
+            <!-- SEZIONE 5: GESTIONE FILE DEL PROGETTO -->
+            <section class="card" aria-labelledby="files-heading">
+                <div class="card-head-row">
+                    <div>
+                        <h2 id="files-heading">📂 5. File del Progetto &amp; Libreria Media</h2>
+                        <p class="muted" style="margin-bottom:0">Visualizza, scarica o elimina i file caricati dalle bambine (sia su Firebase che nella cartella <code>uploads/</code> del server).</p>
+                    </div>
+                    <span class="badge"><?= count($serverFiles) ?> file sul server (<?= h(format_bytes($serverTotalBytes)) ?>)</span>
+                </div>
+
+                <?php if ($rtdbReady): ?>
+                    <div class="admin-subblock">
+                        <div class="card-head-row">
+                            <h3>☁️ Libreria Media e Timeline su Firebase</h3>
+                            <span id="fb-admin-stats" class="hint">Caricamento da Firebase...</span>
+                        </div>
+                        <div id="fb-media-table-wrap" class="table-scroll">
+                            <p class="muted">Connessione a Firebase Realtime Database in corso...</p>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
+                <div class="admin-subblock">
+                    <h3>💾 File Fisici sul Server PHP (<code>uploads/</code>)</h3>
+                    <?php if (empty($serverFiles)): ?>
+                        <p class="muted">Nessun file salvato nella cartella <code>uploads/</code> del server.</p>
+                    <?php else: ?>
+                        <div class="table-scroll">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Tipo</th>
+                                        <th>Nome File</th>
+                                        <th>Dimensione</th>
+                                        <th>Data</th>
+                                        <th>Azioni</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($serverFiles as $sf): ?>
+                                        <tr>
+                                            <td>
+                                                <span class="type-pill pill-<?= h($sf['type']) ?>">
+                                                    <?= $sf['type'] === 'video' ? 'Video' : ($sf['type'] === 'image' ? 'Foto' : ($sf['type'] === 'audio' ? 'Audio' : 'File')) ?>
+                                                </span>
+                                            </td>
+                                            <td class="file-name-cell"><?= h($sf['name']) ?></td>
+                                            <td><?= h(format_bytes($sf['size'])) ?></td>
+                                            <td><?= h(date('d/m/Y H:i', $sf['mtime'])) ?></td>
+                                            <td class="table-actions">
+                                                <a href="<?= h($sf['url']) ?>" download class="btn btn-sm btn-secondary">⬇️ Scarica</a>
+                                                <form method="POST" action="admin.php" class="inline-form" onsubmit="return confirm('Eliminare definitivamente questo file dal server?');">
+                                                    <input type="hidden" name="csrf_token" value="<?= h($csrf) ?>">
+                                                    <input type="hidden" name="form_action" value="delete_server_file">
+                                                    <input type="hidden" name="file_name" value="<?= h($sf['name']) ?>">
+                                                    <button type="submit" class="btn btn-sm btn-danger-outline">🗑️ Elimina</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </section>
+
+            <!-- SEZIONE 6: BACKUP COMPLETO IN LOCALE & AZZERA PROGETTO -->
+            <div class="grid-2">
+                <section class="card" aria-labelledby="backup-heading">
+                    <h2 id="backup-heading">📦 6. Backup Completo in Locale</h2>
+                    <p class="muted">
+                        Scarica un archivio <strong><code>.zip</code> completo</strong> sul tuo computer contenente:
+                        tutti i video/foto/audio in <code>uploads/</code>, lo stato della timeline (Firebase + locale) e l'elenco di eventuali link cloud.
+                    </p>
+                    <form method="POST" action="admin.php" id="backup-form" class="stack-form">
+                        <input type="hidden" name="csrf_token" value="<?= h($csrf) ?>">
+                        <input type="hidden" name="form_action" value="download_backup">
+                        <input type="hidden" name="firebase_snapshot" id="backup-fb-snapshot" value="">
+                        <button type="submit" id="btn-download-backup" class="btn btn-primary btn-lg">📦 Scarica Backup Completo (.zip)</button>
+                        <span id="backup-status" class="hint" role="status" aria-live="polite"></span>
+                    </form>
+                </section>
+
+                <section class="card danger-card" aria-labelledby="reset-heading">
+                    <h2 id="reset-heading">🧹 7. Azzera Progetto e Riparti da Vuoto</h2>
+                    <p class="muted">
+                        Elimina tutti i file multimediali e svuota completamente la timeline (sia sul server PHP che su Firebase) per iniziare un nuovo film da zero.
+                        <strong>Restano intatti:</strong> password genitore, credenziali Firebase e profili/PIN delle bambine.
+                    </p>
+                    <form method="POST" action="admin.php" id="reset-project-form" class="stack-form">
+                        <input type="hidden" name="csrf_token" value="<?= h($csrf) ?>">
+                        <input type="hidden" name="form_action" value="reset_project">
+
+                        <label class="confirm-check">
+                            <input type="checkbox" name="confirm_reset" id="confirm-reset-cb" value="1" required>
+                            <span>Confermo di aver scaricato il backup e di voler azzerare tutti i file e la timeline.</span>
+                        </label>
+
+                        <button type="submit" id="btn-reset-project" class="btn btn-danger btn-lg">🧹 Azzera Tutto e Riparti da Vuoto</button>
+                        <span id="reset-status" class="hint" role="status" aria-live="polite"></span>
+                    </form>
+                </section>
+            </div>
         <?php endif; ?>
     </main>
 
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <?php if ($isAdmin && $rtdbReady): ?>
+        <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+        <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+        <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
+    <?php endif; ?>
     <script>
         // Toggle mostra/nascondi password
         document.querySelectorAll('.toggle-pass').forEach((btn) => {
@@ -547,6 +848,191 @@ $avatarPresets = ['🦄', '🦋', '🐼', '🦊', '🐱', '🐰', '🌟', '🎨'
                 }
             });
         }
+
+        <?php if ($isAdmin): ?>
+        // Gestione live Firebase (Libreria Media, Snapshot per Backup ZIP, Reset completo)
+        (function () {
+            const fbConfig = <?= $rtdbReady ? json_encode($config['firebase'], JSON_UNESCAPED_SLASHES) : 'null' ?>;
+            const storageActive = <?= $storageReady ? 'true' : 'false' ?>;
+            const csrfToken = <?= json_encode($csrf) ?>;
+            let db = null;
+            let storage = null;
+            let latestFbSnapshot = null;
+
+            const statsEl = document.getElementById('fb-admin-stats');
+            const tableWrap = document.getElementById('fb-media-table-wrap');
+            const backupForm = document.getElementById('backup-form');
+            const backupSnapshotInput = document.getElementById('backup-fb-snapshot');
+            const backupStatus = document.getElementById('backup-status');
+            const resetForm = document.getElementById('reset-project-form');
+            const resetStatus = document.getElementById('reset-status');
+
+            if (fbConfig && typeof firebase !== 'undefined') {
+                if (!firebase.apps.length) firebase.initializeApp(fbConfig);
+                db = firebase.database();
+                if (storageActive) storage = firebase.storage();
+
+                db.ref('/').on('value', (snap) => {
+                    const data = snap.val() || {};
+                    latestFbSnapshot = data;
+                    renderFirebaseMedia(data);
+                });
+            }
+
+            function renderFirebaseMedia(data) {
+                if (!tableWrap || !statsEl) return;
+                const mediaItems = Object.values(data.media || {}).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                const tracks = (data.timeline && data.timeline.tracks) || {};
+                const nTitles = Object.keys(tracks.titles || {}).length;
+                const nVisual = Object.keys(tracks.visual || {}).length;
+                const nAudio = Object.keys(tracks.audio || {}).length;
+                statsEl.textContent = `${mediaItems.length} file in libreria • Timeline: ${nVisual} video/foto, ${nAudio} audio, ${nTitles} titoli`;
+
+                tableWrap.textContent = '';
+                if (!mediaItems.length) {
+                    const p = document.createElement('p');
+                    p.className = 'muted';
+                    p.textContent = 'La libreria Firebase è vuota.';
+                    tableWrap.appendChild(p);
+                    return;
+                }
+
+                const table = document.createElement('table');
+                table.className = 'admin-table';
+                table.innerHTML = '<thead><tr><th>Tipo</th><th>Nome</th><th>Caricato da</th><th>Durata</th><th>Azioni</th></tr></thead>';
+                const tbody = document.createElement('tbody');
+
+                mediaItems.forEach((item) => {
+                    const tr = document.createElement('tr');
+
+                    const tdType = document.createElement('td');
+                    const pill = document.createElement('span');
+                    pill.className = `type-pill pill-${item.type || 'video'}`;
+                    pill.textContent = item.type === 'video' ? 'Video' : (item.type === 'image' ? 'Foto' : 'Audio');
+                    tdType.appendChild(pill);
+
+                    const tdName = document.createElement('td');
+                    tdName.className = 'file-name-cell';
+                    tdName.textContent = item.name || item.id;
+
+                    const tdWho = document.createElement('td');
+                    tdWho.textContent = item.uploadedByName || item.uploadedBy || '-';
+
+                    const tdDur = document.createElement('td');
+                    tdDur.textContent = item.duration ? `${Number(item.duration).toFixed(1)}s` : '-';
+
+                    const tdAct = document.createElement('td');
+                    tdAct.className = 'table-actions';
+
+                    if (item.url) {
+                        const a = document.createElement('a');
+                        a.href = item.url;
+                        a.target = '_blank';
+                        a.rel = 'noopener';
+                        a.className = 'btn btn-sm btn-secondary';
+                        a.textContent = '⬇️ Apri';
+                        tdAct.appendChild(a);
+                    }
+
+                    const btnDel = document.createElement('button');
+                    btnDel.type = 'button';
+                    btnDel.className = 'btn btn-sm btn-danger-outline';
+                    btnDel.textContent = '🗑️ Elimina';
+                    btnDel.addEventListener('click', async () => {
+                        if (!confirm(`Eliminare "${item.name}" dalla libreria e dalla timeline?`)) return;
+                        btnDel.disabled = true;
+                        try {
+                            await db.ref(`media/${item.id}`).remove();
+                            // Rimuovi eventuali clip collegate sulla timeline
+                            ['visual', 'audio'].forEach((trName) => {
+                                Object.values((tracks && tracks[trName]) || {}).forEach((c) => {
+                                    if (c && c.mediaId === item.id) {
+                                        db.ref(`timeline/tracks/${trName}/${c.id}`).remove();
+                                    }
+                                });
+                            });
+                            // Se è su Firebase Storage, prova a eliminare anche il file cloud
+                            if (storage && item.url && item.url.includes('firebasestorage')) {
+                                try { await storage.refFromURL(item.url).delete(); } catch { /* ignore */ }
+                            }
+                            // Se è un file locale uploads/, chiedi a PHP di eliminarlo dal disco
+                            if (item.url && item.url.startsWith('uploads/')) {
+                                const fd = new FormData();
+                                fd.append('csrf_token', csrfToken);
+                                fd.append('form_action', 'delete_server_file');
+                                fd.append('file_name', item.url.replace(/^uploads\//, ''));
+                                await fetch('admin.php', { method: 'POST', body: fd });
+                            }
+                        } catch (err) {
+                            alert('Errore durante l\'eliminazione: ' + (err.message || err));
+                            btnDel.disabled = false;
+                        }
+                    });
+                    tdAct.appendChild(btnDel);
+
+                    tr.append(tdType, tdName, tdWho, tdDur, tdAct);
+                    tbody.appendChild(tr);
+                });
+
+                table.appendChild(tbody);
+                tableWrap.appendChild(table);
+            }
+
+            // Allega lo snapshot Firebase al form Backup ZIP prima dell'invio
+            if (backupForm) {
+                backupForm.addEventListener('submit', () => {
+                    if (latestFbSnapshot) {
+                        backupSnapshotInput.value = JSON.stringify(latestFbSnapshot);
+                    }
+                    if (backupStatus) {
+                        backupStatus.textContent = '📦 Generazione archivio ZIP in corso...';
+                        setTimeout(() => { backupStatus.textContent = ''; }, 4000);
+                    }
+                });
+            }
+
+            // Reset completo: svuota prima Firebase (RTDB + Storage se attivo) e poi invia il reset al server PHP
+            if (resetForm) {
+                resetForm.addEventListener('submit', async (e) => {
+                    const cb = document.getElementById('confirm-reset-cb');
+                    if (!cb || !cb.checked) return;
+
+                    if (!confirm('ATTENZIONE: vuoi davvero cancellare TUTTI i video, le foto, gli audio e la timeline per ripartire da zero?')) {
+                        e.preventDefault();
+                        return;
+                    }
+
+                    if (db) {
+                        e.preventDefault();
+                        const btn = document.getElementById('btn-reset-project');
+                        if (btn) btn.disabled = true;
+                        if (resetStatus) resetStatus.textContent = '🧹 Pulizia Firebase (libreria e timeline) in corso...';
+
+                        try {
+                            if (storage && latestFbSnapshot && latestFbSnapshot.media) {
+                                const items = Object.values(latestFbSnapshot.media);
+                                for (const m of items) {
+                                    if (m && m.url && m.url.includes('firebasestorage')) {
+                                        try { await storage.refFromURL(m.url).delete(); } catch { /* ignore */ }
+                                    }
+                                }
+                            }
+                            await db.ref('media').remove();
+                            await db.ref('timeline/tracks/titles').remove();
+                            await db.ref('timeline/tracks/visual').remove();
+                            await db.ref('timeline/tracks/audio').remove();
+                            await db.ref('presence').remove();
+                        } catch (err) {
+                            console.warn('Pulizia Firebase parziale:', err);
+                        }
+
+                        if (resetStatus) resetStatus.textContent = '🧹 Pulizia file sul server PHP...';
+                        resetForm.submit();
+                    }
+                });
+            }
+        })();
+        <?php endif; ?>
     </script>
 </body>
 </html>
