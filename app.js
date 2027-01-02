@@ -44,9 +44,17 @@
         lastFrameTs: 0,
         isInteracting: false, // true durante drag/trim locale
 
-        // Player media attivi
+        // Player media attivi & audio
         activeVideoMediaId: null,
+        activeVideoClipId: null,
+        pendingVideoSeek: null,
+        lastVideoSeekTs: 0,
         activeAudioMediaId: null,
+        activeAudioClipId: null,
+        pendingAudioSeek: null,
+        lastAudioSeekTs: 0,
+        volume: 1,
+        isMuted: false,
     };
 
     const MIN_CLIP_DUR = 0.4;
@@ -97,6 +105,8 @@
         btnStepBack: document.getElementById('btn-step-back'),
         btnPlayPause: document.getElementById('btn-play-pause'),
         btnStepFwd: document.getElementById('btn-step-fwd'),
+        btnMute: document.getElementById('btn-mute'),
+        volumeSlider: document.getElementById('volume-slider'),
         timecodeCurrent: document.getElementById('timecode-current'),
         timecodeTotal: document.getElementById('timecode-total'),
 
@@ -1173,6 +1183,88 @@
         ) || null;
     }
 
+    function applyVolumeState() {
+        const effMuted = state.isMuted || state.volume <= 0;
+        dom.previewVideo.muted = effMuted;
+        dom.previewVideo.volume = state.volume;
+        dom.previewAudio.muted = effMuted;
+        dom.previewAudio.volume = state.volume;
+        if (dom.btnMute) {
+            dom.btnMute.textContent = effMuted ? '🔇' : '🔊';
+            dom.btnMute.setAttribute('aria-pressed', String(effMuted));
+        }
+        if (dom.volumeSlider) {
+            dom.volumeSlider.value = String(effMuted ? 0 : state.volume);
+        }
+    }
+
+    function safePlayMedia(el) {
+        applyVolumeState();
+        const p = el.play();
+        if (p && typeof p.catch === 'function') {
+            p.catch((err) => {
+                if (err && err.name === 'NotAllowedError') {
+                    setStatus('🔊 Il browser ha bloccato l\'audio automatico: premi ▶️ Play per attivare l\'audio.');
+                }
+            });
+        }
+    }
+
+    function syncMediaElement(el, clip, media, kind, forceSeek) {
+        const isVideo = kind === 'video';
+        const mediaIdKey = isVideo ? 'activeVideoMediaId' : 'activeAudioMediaId';
+        const clipIdKey = isVideo ? 'activeVideoClipId' : 'activeAudioClipId';
+        const pendingKey = isVideo ? 'pendingVideoSeek' : 'pendingAudioSeek';
+        const lastSeekKey = isVideo ? 'lastVideoSeekTs' : 'lastAudioSeekTs';
+
+        const targetTime = Math.max(0, (clip.trimStart || 0) + (state.playhead - clip.start));
+        const mediaChanged = state[mediaIdKey] !== media.id;
+        const clipChanged = state[clipIdKey] !== clip.id;
+
+        if (mediaChanged) {
+            state[mediaIdKey] = media.id;
+            state[clipIdKey] = clip.id;
+            state[pendingKey] = targetTime;
+            state[lastSeekKey] = performance.now();
+            el.src = media.url;
+            el.load();
+            if (state.isPlaying) {
+                safePlayMedia(el);
+            }
+            return;
+        }
+
+        state[clipIdKey] = clip.id;
+
+        if (el.readyState < 1) {
+            state[pendingKey] = targetTime;
+            if (state.isPlaying && el.paused) {
+                safePlayMedia(el);
+            }
+            return;
+        }
+
+        const now = performance.now();
+        const drift = Math.abs(el.currentTime - targetTime);
+        const shouldSeek = forceSeek
+            || clipChanged
+            || (!state.isPlaying && drift > 0.08)
+            || (state.isPlaying && !el.seeking && el.readyState >= 2 && drift > 0.75 && (now - state[lastSeekKey]) > 800);
+
+        if (shouldSeek && !el.seeking) {
+            try {
+                el.currentTime = targetTime;
+                state[lastSeekKey] = now;
+            } catch { /* ignore */ }
+        }
+
+        if (state.isPlaying && el.paused) {
+            safePlayMedia(el);
+        } else if (!state.isPlaying && !el.paused) {
+            el.pause();
+        }
+    }
+
     function updatePlayerAtPlayhead(forceSeek) {
         const t = state.playhead;
         const visualClip = findClipAtTime('visual', t);
@@ -1186,6 +1278,7 @@
 
             if (visualClip.type === 'image') {
                 if (!dom.previewVideo.paused) dom.previewVideo.pause();
+                state.activeVideoClipId = null;
                 dom.previewVideo.hidden = true;
                 dom.previewImage.hidden = false;
                 if (dom.previewImage.dataset.src !== media.url) {
@@ -1195,30 +1288,11 @@
             } else if (visualClip.type === 'video') {
                 dom.previewImage.hidden = true;
                 dom.previewVideo.hidden = false;
-
-                const targetTime = Math.max(0, (visualClip.trimStart || 0) + (t - visualClip.start));
-
-                if (state.activeVideoMediaId !== media.id) {
-                    state.activeVideoMediaId = media.id;
-                    dom.previewVideo.src = media.url;
-                    dom.previewVideo.currentTime = targetTime;
-                    if (state.isPlaying) {
-                        dom.previewVideo.play().catch(() => {});
-                    }
-                } else {
-                    const drift = Math.abs(dom.previewVideo.currentTime - targetTime);
-                    if (forceSeek || drift > 0.35) {
-                        try { dom.previewVideo.currentTime = targetTime; } catch { /* ignore */ }
-                    }
-                    if (state.isPlaying && dom.previewVideo.paused) {
-                        dom.previewVideo.play().catch(() => {});
-                    } else if (!state.isPlaying && !dom.previewVideo.paused) {
-                        dom.previewVideo.pause();
-                    }
-                }
+                syncMediaElement(dom.previewVideo, visualClip, media, 'video', forceSeek);
             }
         } else {
             if (!dom.previewVideo.paused) dom.previewVideo.pause();
+            state.activeVideoClipId = null;
             dom.previewVideo.hidden = true;
             dom.previewImage.hidden = true;
             dom.previewEmpty.hidden = Boolean(titleClip);
@@ -1227,24 +1301,10 @@
         // 2. Traccia Audio
         if (audioClip && audioClip.mediaId && state.media[audioClip.mediaId]) {
             const media = state.media[audioClip.mediaId];
-            const targetTime = Math.max(0, (audioClip.trimStart || 0) + (t - audioClip.start));
-            if (state.activeAudioMediaId !== media.id) {
-                state.activeAudioMediaId = media.id;
-                dom.previewAudio.src = media.url;
-                dom.previewAudio.currentTime = targetTime;
-            } else {
-                const drift = Math.abs(dom.previewAudio.currentTime - targetTime);
-                if (forceSeek || drift > 0.35) {
-                    try { dom.previewAudio.currentTime = targetTime; } catch { /* ignore */ }
-                }
-            }
-            if (state.isPlaying && dom.previewAudio.paused) {
-                dom.previewAudio.play().catch(() => {});
-            } else if (!state.isPlaying && !dom.previewAudio.paused) {
-                dom.previewAudio.pause();
-            }
+            syncMediaElement(dom.previewAudio, audioClip, media, 'audio', forceSeek);
         } else {
             if (!dom.previewAudio.paused) dom.previewAudio.pause();
+            state.activeAudioClipId = null;
         }
 
         // 3. Traccia Titoli (Overlay)
@@ -1276,6 +1336,7 @@
         dom.btnPlayPause.textContent = state.isPlaying ? '⏸️' : '▶️';
 
         if (state.isPlaying) {
+            applyVolumeState();
             state.lastFrameTs = performance.now();
             updatePlayerAtPlayhead(true);
             state.rafId = requestAnimationFrame(playbackTick);
@@ -1418,11 +1479,56 @@
         dom.timelineRuler.addEventListener('pointerdown', startScrub);
         dom.timelinePlayhead.querySelector('.playhead-head').addEventListener('pointerdown', startScrub);
 
-        // Trasporto Player
+        // Trasporto Player & Volume
         dom.btnPlayPause.addEventListener('click', () => togglePlay());
         dom.btnRewind.addEventListener('click', () => { togglePlay(false); setPlayhead(0, true); });
         dom.btnStepBack.addEventListener('click', () => { togglePlay(false); setPlayhead(state.playhead - 1, true); });
         dom.btnStepFwd.addEventListener('click', () => { togglePlay(false); setPlayhead(state.playhead + 1, true); });
+
+        if (dom.btnMute) {
+            dom.btnMute.addEventListener('click', () => {
+                state.isMuted = !state.isMuted;
+                if (!state.isMuted && state.volume === 0) state.volume = 1;
+                applyVolumeState();
+            });
+        }
+        if (dom.volumeSlider) {
+            dom.volumeSlider.addEventListener('input', () => {
+                state.volume = parseFloat(dom.volumeSlider.value);
+                state.isMuted = state.volume <= 0;
+                applyVolumeState();
+            });
+        }
+
+        dom.previewVideo.addEventListener('loadedmetadata', () => {
+            applyVolumeState();
+            if (state.pendingVideoSeek !== null) {
+                try {
+                    dom.previewVideo.currentTime = state.pendingVideoSeek;
+                    state.lastVideoSeekTs = performance.now();
+                } catch { /* ignore */ }
+                state.pendingVideoSeek = null;
+            }
+            if (state.isPlaying && dom.previewVideo.paused) {
+                safePlayMedia(dom.previewVideo);
+            }
+        });
+
+        dom.previewAudio.addEventListener('loadedmetadata', () => {
+            applyVolumeState();
+            if (state.pendingAudioSeek !== null) {
+                try {
+                    dom.previewAudio.currentTime = state.pendingAudioSeek;
+                    state.lastAudioSeekTs = performance.now();
+                } catch { /* ignore */ }
+                state.pendingAudioSeek = null;
+            }
+            if (state.isPlaying && dom.previewAudio.paused) {
+                safePlayMedia(dom.previewAudio);
+            }
+        });
+
+        applyVolumeState();
 
         // Toolbar Timeline & Ispettore
         dom.btnNewTitleTop.addEventListener('click', addTitleClip);

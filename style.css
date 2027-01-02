@@ -1197,6 +1197,16 @@ dialog.modal-dialog[open] {
     background: linear-gradient(135deg, var(--primary), var(--pink));
     border: none;
 }
+.volume-control {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+.volume-control input[type="range"] {
+    width: 84px;
+    accent-color: var(--pink);
+    cursor: pointer;
+}
 .timecode-box {
     font-family: 'Courier Prime', monospace;
     font-size: 1rem;

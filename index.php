@@ -137,6 +137,10 @@ $config = load_config();
                         <button type="button" id="btn-play-pause" class="btn-transport btn-play" title="Riproduci / Pausa (Barra Spaziatrice)" aria-label="Riproduci o metti in pausa">▶️</button>
                         <button type="button" id="btn-step-fwd" class="btn-transport" title="Avanti di 1 secondo" aria-label="Avanti di 1 secondo">⏩</button>
                     </div>
+                    <div class="volume-control">
+                        <button type="button" id="btn-mute" class="btn-transport btn-mute" title="Attiva / Disattiva audio" aria-label="Attiva o disattiva audio" aria-pressed="false">🔊</button>
+                        <input type="range" id="volume-slider" min="0" max="1" step="0.05" value="1" aria-label="Volume audio">
+                    </div>
                     <div class="timecode-box" aria-label="Tempo corrente">
                         <span id="timecode-current">00:00.0</span>
                         <span class="timecode-sep">/</span>
