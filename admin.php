@@ -868,26 +868,69 @@ $serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
             const resetForm = document.getElementById('reset-project-form');
             const resetStatus = document.getElementById('reset-status');
 
-            if (fbConfig && typeof firebase !== 'undefined') {
-                if (!firebase.apps.length) firebase.initializeApp(fbConfig);
-                db = firebase.database();
-                if (storageActive) storage = firebase.storage();
+            latestFbSnapshot = { media: {}, timeline: { tracks: { titles: {}, visual: {}, audio: {} } } };
+            const baseDbUrl = fbConfig && fbConfig.databaseURL ? String(fbConfig.databaseURL).replace(/\/+$/, '') : '';
 
-                latestFbSnapshot = { media: {}, timeline: { tracks: { titles: {}, visual: {}, audio: {} } } };
-                const onFbErr = (err) => {
-                    if (statsEl) statsEl.textContent = 'Errore lettura Firebase';
-                    if (tableWrap) tableWrap.textContent = '⚠️ Impossibile leggere Firebase: ' + (err && err.message ? err.message : 'controlla le Rules.');
-                };
-
-                db.ref('media').on('value', (snap) => {
-                    latestFbSnapshot.media = snap.val() || {};
+            async function loadViaRest() {
+                if (!baseDbUrl) {
+                    if (statsEl) statsEl.textContent = 'databaseURL mancante';
+                    if (tableWrap) tableWrap.textContent = '⚠️ Inserisci il campo databaseURL nella Sezione 1 e salva.';
+                    return;
+                }
+                try {
+                    const [mRes, tRes] = await Promise.all([
+                        fetch(`${baseDbUrl}/media.json`),
+                        fetch(`${baseDbUrl}/timeline.json`),
+                    ]);
+                    if (!mRes.ok || !tRes.ok) {
+                        const code = !mRes.ok ? mRes.status : tRes.status;
+                        throw new Error(`HTTP ${code} — verifica databaseURL e le Regole di Firebase Realtime Database.`);
+                    }
+                    const [mData, tData] = await Promise.all([mRes.json(), tRes.json()]);
+                    latestFbSnapshot.media = mData || {};
+                    latestFbSnapshot.timeline = tData || { tracks: {} };
                     renderFirebaseMedia(latestFbSnapshot);
-                }, onFbErr);
+                } catch (err) {
+                    if (statsEl) statsEl.textContent = 'Errore connessione Firebase';
+                    if (tableWrap) tableWrap.textContent = '⚠️ Impossibile leggere Firebase: ' + (err && err.message ? err.message : String(err));
+                }
+            }
 
-                db.ref('timeline').on('value', (snap) => {
-                    latestFbSnapshot.timeline = snap.val() || { tracks: {} };
-                    renderFirebaseMedia(latestFbSnapshot);
-                }, onFbErr);
+            async function fbRemovePath(path) {
+                if (db) {
+                    await db.ref(path).remove();
+                    return;
+                }
+                if (baseDbUrl) {
+                    const r = await fetch(`${baseDbUrl}/${path}.json`, { method: 'DELETE' });
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                }
+            }
+
+            if (fbConfig) {
+                // 1. Caricamento immediato via REST HTTPS (non resta mai bloccato!)
+                loadViaRest();
+
+                // 2. Aggiornamento live via SDK Firebase (se disponibile)
+                if (typeof firebase !== 'undefined') {
+                    try {
+                        if (!firebase.apps.length) firebase.initializeApp(fbConfig);
+                        db = firebase.database();
+                        if (storageActive) storage = firebase.storage();
+
+                        db.ref('media').on('value', (snap) => {
+                            latestFbSnapshot.media = snap.val() || {};
+                            renderFirebaseMedia(latestFbSnapshot);
+                        }, () => {});
+
+                        db.ref('timeline').on('value', (snap) => {
+                            latestFbSnapshot.timeline = snap.val() || { tracks: {} };
+                            renderFirebaseMedia(latestFbSnapshot);
+                        }, () => {});
+                    } catch (err) {
+                        console.warn('Firebase SDK admin fallback to REST:', err);
+                    }
+                }
             }
 
             function renderFirebaseMedia(data) {
@@ -953,20 +996,18 @@ $serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
                         if (!confirm(`Eliminare "${item.name}" dalla libreria e dalla timeline?`)) return;
                         btnDel.disabled = true;
                         try {
-                            await db.ref(`media/${item.id}`).remove();
-                            // Rimuovi eventuali clip collegate sulla timeline
-                            ['visual', 'audio'].forEach((trName) => {
-                                Object.values((tracks && tracks[trName]) || {}).forEach((c) => {
+                            await fbRemovePath(`media/${item.id}`);
+                            for (const trName of ['visual', 'audio']) {
+                                const clips = Object.values((tracks && tracks[trName]) || {});
+                                for (const c of clips) {
                                     if (c && c.mediaId === item.id) {
-                                        db.ref(`timeline/tracks/${trName}/${c.id}`).remove();
+                                        await fbRemovePath(`timeline/tracks/${trName}/${c.id}`);
                                     }
-                                });
-                            });
-                            // Se è su Firebase Storage, prova a eliminare anche il file cloud
+                                }
+                            }
                             if (storage && item.url && item.url.includes('firebasestorage')) {
                                 try { await storage.refFromURL(item.url).delete(); } catch { /* ignore */ }
                             }
-                            // Se è un file locale uploads/, chiedi a PHP di eliminarlo dal disco
                             if (item.url && item.url.startsWith('uploads/')) {
                                 const fd = new FormData();
                                 fd.append('csrf_token', csrfToken);
@@ -974,6 +1015,7 @@ $serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
                                 fd.append('file_name', item.url.replace(/^uploads\//, ''));
                                 await fetch('admin.php', { method: 'POST', body: fd });
                             }
+                            await loadViaRest();
                         } catch (err) {
                             alert('Errore durante l\'eliminazione: ' + (err.message || err));
                             btnDel.disabled = false;
@@ -1013,7 +1055,7 @@ $serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
                         return;
                     }
 
-                    if (db) {
+                    if (db || baseDbUrl) {
                         e.preventDefault();
                         const btn = document.getElementById('btn-reset-project');
                         if (btn) btn.disabled = true;
@@ -1028,11 +1070,11 @@ $serverTotalBytes = array_sum(array_column($serverFiles, 'size'));
                                     }
                                 }
                             }
-                            await db.ref('media').remove();
-                            await db.ref('timeline/tracks/titles').remove();
-                            await db.ref('timeline/tracks/visual').remove();
-                            await db.ref('timeline/tracks/audio').remove();
-                            await db.ref('presence').remove();
+                            await fbRemovePath('media');
+                            await fbRemovePath('timeline/tracks/titles');
+                            await fbRemovePath('timeline/tracks/visual');
+                            await fbRemovePath('timeline/tracks/audio');
+                            await fbRemovePath('presence');
                         } catch (err) {
                             console.warn('Pulizia Firebase parziale:', err);
                         }
